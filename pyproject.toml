@@ -1,0 +1,47 @@
+[project]
+name = "motioncb"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "albumentations>=2.0.8",
+    "geopandas>=1.2.0",
+    "hydra-core>=1.3.8",
+    "matplotlib>=3.11.2",
+    "odc-stac>=0.5.3",
+    "omegaconf>=2.3.1",
+    "opencv-python-headless>=5.1.0.95",
+    "pandas>=3.1.1",
+    "planetary-computer>=1.0.0",
+    "pyarrow>=26.0.1",
+    "pyogrio>=0.13.0",
+    "pyproj>=3.8.0",
+    "pystac-client>=0.9.1",
+    "rasterio>=1.5.2",
+    "scipy>=1.18.1",
+    "shapely>=2.2.0",
+    "torch>=2.11.0",
+    "torchvision>=0.26.0",
+    "ultralytics>=8.4.215",
+]
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[tool.uv]
+# Ultralytics depends on opencv-python; the headless build provides the same cv2
+# module without GUI libraries. Keep only one build so both cannot overwrite cv2.
+override-dependencies = ["opencv-python; sys_platform == 'never'"]
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
+torchvision = { index = "pytorch-cu128" }
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "ruff>=0.17.5",
+]
