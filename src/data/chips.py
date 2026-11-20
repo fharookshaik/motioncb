@@ -297,6 +297,7 @@ def build_tile(
         labels_by_chip.setdefault(position, []).append((area_id, geom, split_by_area[area_id]))
 
     val_names = {str(name) for name in cfg.split.val_bundeslaender}
+    test_names = {str(name) for name in (cfg.split.get("test_bundeslaender", None) or [])}
     index_rows: list[dict[str, object]] = []
     label_rows: list[dict[str, object]] = []
     with rasterio.open(composite_path) as src:
@@ -309,10 +310,15 @@ def build_tile(
 
             if kind == "positive":
                 bundesland = None
-                split = "val" if any(s == "val" for _, _, s in labels) else "train"
             else:
                 bundesland = _state_of(grid.chip_box(col, row, chip).centroid, states)
-                split = "val" if bundesland in val_names else "train"
+            split = chip_split(
+                kind,
+                [s for _, _, s in labels],
+                bundesland,
+                val_names,
+                test_names,
+            )
 
             dn = src.read(window=Window(col, row, chip, chip))
             rgb = stretch_to_uint8(dn, float(cfg.chips.stretch_max_reflectance))
@@ -444,35 +450,98 @@ def run(cfg: DictConfig, tiles: list[str] | None = None) -> None:
         print(f"[{number}/{len(composites)}] {tile}: positive {n_pos}, negative {n_neg} in {minutes:.1f} min, {free_gb:.0f} GB free")
 
 
-def finalize_index(index: pd.DataFrame, grids: dict[str, TileGrid]) -> pd.DataFrame:
-    """Mark train chips that overlap any val chip window as keep=False.
+SPLIT_PRIORITY = {"train": 0, "val": 1, "test": 2}
 
-    Works across tiles: each chip window is converted to EPSG:3035 before comparison.
+
+def chip_split(
+    kind: str,
+    label_splits: list[str],
+    bundesland: str | None,
+    val_names: set[str],
+    test_names: set[str],
+) -> str:
+    """Split of one chip.
+
+    Positive chips follow their labels: a chip with any test label is test, else any val label is
+    val, else train. Negative chips follow their Bundesland.
+    """
+    if kind == "positive":
+        found = set(label_splits)
+        if "test" in found:
+            return "test"
+        if "val" in found:
+            return "val"
+        return "train"
+    if bundesland in test_names:
+        return "test"
+    if bundesland in val_names:
+        return "val"
+    return "train"
+
+
+def finalize_index(index: pd.DataFrame, grids: dict[str, TileGrid]) -> pd.DataFrame:
+    """Mark chips as keep=False when their window overlaps a window of a higher-priority split.
+
+    Priority is test over val over train. So a train chip that overlaps any val or test chip is
+    dropped, and a val chip that overlaps a test chip is dropped. Works across tiles: each chip
+    window is converted to EPSG:3035 before comparison.
 
     Args:
-        index: merged chips_index rows with columns chip_id, tile, split, col_off, row_off, keep.
+        index: merged chips_index rows with columns chip_id, tile, split, col_off, row_off, size_px, keep.
         grids: tile code to TileGrid.
     """
     geoms = []
     for row in index.itertuples(index=False):
         grid = grids[row.tile]
-        window = grid.chip_box(int(row.col_off), int(row.row_off), int(row.size_px))
-        geoms.append(window)
+        geoms.append(grid.chip_box(int(row.col_off), int(row.row_off), int(row.size_px)))
     boxes = gpd.GeoDataFrame(index.copy(), geometry=geoms, crs=None)
     # Each tile has its own CRS, so convert per tile before comparing.
     converted = []
     for tile, group in boxes.groupby("tile"):
-        crs = grids[tile].crs
-        converted.append(group.set_crs(crs).to_crs(ANALYSIS_CRS))
+        converted.append(group.set_crs(grids[tile].crs).to_crs(ANALYSIS_CRS))
     merged = pd.concat(converted).loc[index.index]
 
-    val_union = unary_union(merged.loc[merged["split"] == "val", "geometry"].values)
-    prepared = prep(val_union)
-    overlaps = np.array([prepared.intersects(g) for g in merged.geometry.values])
+    priority = merged["split"].map(SPLIT_PRIORITY).to_numpy()
+    overlaps = np.zeros(len(merged), dtype=bool)
+    for level in sorted(set(priority.tolist())):
+        higher = merged.loc[priority > level, "geometry"].values
+        if len(higher) == 0:
+            continue
+        prepared = prep(unary_union(higher))
+        at_level = np.flatnonzero(priority == level)
+        overlaps[at_level] = [prepared.intersects(merged.geometry.values[i]) for i in at_level]
     result = index.copy()
-    result.loc[(index["split"] == "train") & overlaps, "keep"] = False
+    result.loc[overlaps, "keep"] = False
     return result
 
+
+def resplit_tiles(cfg: DictConfig) -> None:
+    """Recompute split and keep in existing per-tile indexes from the current split table.
+
+    Chip GeoTIFFs and windows are not touched. Positive chips take the split of their labels, and
+    negative chips take the split of their Bundesland. Run merge_indexes afterwards.
+    """
+    processed = Path(cfg.paths.processed)
+    splits = pd.read_parquet(processed / "gmpv_splits.parquet")
+    split_by_area = {int(a): str(s) for a, s in zip(splits["area_id"], splits["split"])}
+    val_names = {str(name) for name in cfg.split.val_bundeslaender}
+    test_names = {str(name) for name in (cfg.split.get("test_bundeslaender", None) or [])}
+    for index_path in sorted(Path(cfg.paths.chips).glob("*/chips_index.parquet")):
+        index = pd.read_parquet(index_path)
+        if index.empty:
+            continue
+        label_splits: dict[str, list[str]] = {}
+        labels_path = index_path.parent / "chip_labels.parquet"
+        if labels_path.exists():
+            labels = pd.read_parquet(labels_path, columns=["chip_id", "area_id"])
+            for chip_id, area_id in zip(labels["chip_id"], labels["area_id"]):
+                label_splits.setdefault(str(chip_id), []).append(split_by_area[int(area_id)])
+        index["split"] = [
+            chip_split(str(kind), label_splits.get(str(cid), []), bl, val_names, test_names)
+            for cid, kind, bl in zip(index["chip_id"], index["kind"], index["bundesland"])
+        ]
+        index["keep"] = True
+        index.to_parquet(index_path, index=False)
 
 def check_free_space(path: Path, min_free_gb: float) -> float:
     """Return free space in GB on the drive holding path. Raise if it is below min_free_gb."""

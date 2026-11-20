@@ -1,0 +1,24 @@
+# Phase 1 bake-off configuration. Inherits every Phase 0 setting and changes only what Phase 1 needs.
+#
+# Split: Niedersachsen and Bayern stay as validation (checkpoint choice). Baden-Württemberg and
+# Sachsen-Anhalt are held out as the test set. The bake-off table reports the test set only.
+#
+# Phase 0 results come from phase0_baseline.yaml, where split.test_bundeslaender is empty, so
+# they still reproduce. Running this config rewrites the polygon split table and the chip index
+# split columns in data/processed and data/chips.
+
+defaults:
+  - phase0_baseline
+  - _self_
+
+exp_id: phase1_bakeoff
+
+paths:
+  yolo: data/yolo_p1
+
+split:
+  test_bundeslaender: [Baden-Württemberg, Sachsen-Anhalt]
+
+eval:
+  early_stop_patience: 12  # object-F1 patience for all six models (decision O4)
+  mask_threshold: 0.5      # sigmoid threshold for semantic models (decision O3)

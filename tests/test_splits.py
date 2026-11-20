@@ -74,3 +74,22 @@ def test_block_folds_are_deterministic_and_cover_k(states) -> None:
     second = assign_block_folds(points, k=5, seed=42)
     assert np.array_equal(first, second)
     assert set(first.tolist()) == {0, 1, 2, 3, 4}
+
+def test_test_bundeslaender_are_separate_from_validation() -> None:
+    import geopandas as gpd
+    import pandas as pd
+    import pytest
+    from shapely.geometry import Point
+
+    from src.data.splits import assign_split
+
+    polygons = gpd.GeoDataFrame(
+        {"bundesland": ["A", "B", "C", "A"]},
+        geometry=[Point(0, 0), Point(1, 0), Point(2, 0), Point(3, 0)],
+    )
+    states = pd.DataFrame({"bundesland": ["A", "B", "C"]})
+    out = assign_split(polygons, ["A"], states, test_bundeslaender=["B"])
+    assert out["split"].tolist() == ["val", "test", "train", "val"]
+
+    with pytest.raises(ValueError, match="both validation and test"):
+        assign_split(polygons, ["A"], states, test_bundeslaender=["A"])

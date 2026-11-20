@@ -85,18 +85,32 @@ def assign_bundesland(
 
 
 def assign_split(
-    polygons: gpd.GeoDataFrame, val_bundeslaender: list[str], states: gpd.GeoDataFrame
+    polygons: gpd.GeoDataFrame,
+    val_bundeslaender: list[str],
+    states: gpd.GeoDataFrame,
+    test_bundeslaender: list[str] | None = None,
 ) -> gpd.GeoDataFrame:
-    """Add ``split`` = 'val' for the configured Bundesländer and 'train' for all others."""
+    """Add ``split``: 'test' for the test BundeslAnder, 'val' for the validation ones, else 'train'.
+
+    The lists must not overlap. An empty or missing test list gives the Phase 0 split.
+    """
+    test_bundeslaender = list(test_bundeslaender or [])
     known = set(states["bundesland"])
-    unknown = [name for name in val_bundeslaender if name not in known]
+    unknown = [name for name in list(val_bundeslaender) + test_bundeslaender if name not in known]
     if unknown:
-        raise ValueError(f"Unknown Bundesland names in split.val_bundeslaender: {unknown}")
+        raise ValueError(f"Unknown Bundesland names in split config: {unknown}")
+    overlap = set(val_bundeslaender) & set(test_bundeslaender)
+    if overlap:
+        raise ValueError(f"Bundeslaender listed as both validation and test: {sorted(overlap)}")
 
     result = polygons.copy()
-    result["split"] = np.where(result["bundesland"].isin(val_bundeslaender), "val", "train")
+    in_bundesland = result["bundesland"]
+    result["split"] = np.select(
+        [in_bundesland.isin(test_bundeslaender), in_bundesland.isin(val_bundeslaender)],
+        ["test", "val"],
+        default="train",
+    )
     return result
-
 
 def assign_block_folds(polygons: gpd.GeoDataFrame, k: int, seed: int) -> np.ndarray:
     """Return a block fold number (0 to k-1) for each polygon, from k-means on coordinates.
@@ -159,7 +173,12 @@ def run(cfg: DictConfig) -> pd.DataFrame:
     states = load_states(cfg.paths.vg250)
 
     table = assign_bundesland(polygons, states)
-    table = assign_split(table, list(cfg.split.val_bundeslaender), states)
+    table = assign_split(
+        table,
+        list(cfg.split.val_bundeslaender),
+        states,
+        test_bundeslaender=list(cfg.split.get("test_bundeslaender", []) or []),
+    )
     table["block_fold"] = assign_block_folds(table, int(cfg.split.block_folds), int(cfg.seed))
 
     split_table = pd.DataFrame(table.drop(columns="geometry"))[

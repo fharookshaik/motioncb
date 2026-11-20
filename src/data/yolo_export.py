@@ -25,7 +25,7 @@ from PIL import Image
 from shapely.geometry.base import BaseGeometry
 
 CLASS_NAMES = {0: "gmpv"}
-SPLITS = ("train", "val")
+SPLITS = ("train", "val", "test")
 
 
 def normalize_coords(pixels_xy: np.ndarray, size: int) -> np.ndarray:
@@ -128,6 +128,7 @@ def export_chips(
         "path": str(yolo_root.resolve()),
         "train": "images/train",
         "val": "images/val",
+        "test": "images/test",
         "names": CLASS_NAMES,
     }
     (yolo_root / "dataset.yaml").write_text(

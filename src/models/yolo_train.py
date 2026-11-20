@@ -36,7 +36,7 @@ def train_kwargs(cfg: DictConfig, data_yaml: Path, project: Path) -> dict[str, A
         "imgsz": int(t.imgsz),
         "batch": int(t.batch),
         "epochs": int(t.epochs),
-        "patience": int(t.patience),
+        "patience": 1000 if cfg.eval.get("early_stop_patience", None) is not None else int(t.patience),
         "optimizer": str(t.optimizer),
         "lr0": float(t.lr0),
         "weight_decay": float(t.weight_decay),
@@ -49,6 +49,20 @@ def train_kwargs(cfg: DictConfig, data_yaml: Path, project: Path) -> dict[str, A
         "name": "train",
         "exist_ok": True,
     }
+
+
+RESOURCE_FIELDS = ["epoch", "train_seconds", "train_images_per_second", "peak_vram_gb"]
+
+
+def append_resource(run_dir: Path, row: dict[str, Any]) -> None:
+    """Append one row to resources.csv (training time, throughput, peak VRAM)."""
+    path = run_dir / "resources.csv"
+    new_file = not path.exists()
+    with path.open("a", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(fh, fieldnames=RESOURCE_FIELDS)
+        if new_file:
+            writer.writeheader()
+        writer.writerow(row)
 
 
 def row_from_scores(epoch: int, scores: dict[str, Any], primary_iou: float) -> dict[str, Any]:
@@ -125,7 +139,9 @@ class ObjectF1Callback:
         conf: float,
         iou_thresholds: list[float],
         primary_iou: float,
+        early_stop_patience: int | None = None,
     ) -> None:
+        self.early_stop_patience = early_stop_patience
         self.run_dir = run_dir
         self.val_images = val_images
         self.val_labels = val_labels
@@ -151,6 +167,22 @@ class ObjectF1Callback:
             flush=True,
         )
 
+    def _record_resources(self, trainer: Any, epoch: int) -> None:
+        import torch
+
+        seconds = float(getattr(trainer, "epoch_time", 0.0) or 0.0)
+        n_train = len(list((self.val_images.parent.parent / "images" / "train").glob("*.png")))
+        peak = torch.cuda.max_memory_allocated() / 1024**3 if torch.cuda.is_available() else 0.0
+        append_resource(
+            self.run_dir,
+            {
+                "epoch": epoch,
+                "train_seconds": round(seconds, 1),
+                "train_images_per_second": round(n_train / seconds, 2) if seconds else 0.0,
+                "peak_vram_gb": round(peak, 3),
+            },
+        )
+
     def __call__(self, trainer: Any) -> None:
         epoch = int(trainer.epoch) + 1
         last = Path(trainer.wdir) / "last.pt"
@@ -158,6 +190,25 @@ class ObjectF1Callback:
             # Ultralytics also calls this hook after the final evaluation. Only real epochs count.
             return
         self.score_epoch(epoch, last)
+        self._record_resources(trainer, epoch)
+        if self.early_stop_patience is not None:
+            best = best_epoch_from_csv(self.run_dir)
+            if epoch - best >= self.early_stop_patience:
+                trainer.stop = True
+                print(f"[object-F1] early stop: no object-F1 gain for {self.early_stop_patience} epochs", flush=True)
+
+
+def best_epoch_from_csv(run_dir: Path) -> int:
+    """Epoch with the highest primary F1 in metrics.csv (earliest on ties). 0 if there are no rows."""
+    csv_path = run_dir / "metrics.csv"
+    if not csv_path.exists():
+        return 0
+    best_epoch, best_f1 = 0, -1.0
+    with csv_path.open(encoding="utf-8-sig") as fh:
+        for r in csv.DictReader(fh):
+            if float(r["f1"]) > best_f1:
+                best_epoch, best_f1 = int(r["epoch"]), float(r["f1"])
+    return best_epoch
 
 
 def recorded_epochs(run_dir: Path) -> set[int]:
@@ -199,6 +250,7 @@ def train(cfg: DictConfig, run_dir: Path, data_yaml: Path, resume: bool = False)
         conf=float(cfg.eval.conf),
         iou_thresholds=[float(v) for v in cfg.eval.iou_thresholds],
         primary_iou=float(cfg.eval.primary_iou),
+        early_stop_patience=cfg.eval.get("early_stop_patience", None),
     )
     if resume:
         last = run_dir / "train" / "weights" / "last.pt"

@@ -9,6 +9,7 @@ from shapely.geometry import box
 from src.data.chips import (
     TileGrid,
     check_free_space,
+    chip_split,
     clip_labels,
     finalize_index,
     owner_tiles,
@@ -121,3 +122,35 @@ def test_owner_tiles_gives_each_overlap_point_one_owner() -> None:
         ],
     )
     assert owner_tiles(polygons, footprints) == {1: "left", 2: "left", 3: "right"}
+
+def test_chip_split_priority_is_test_then_val_then_train() -> None:
+    val, test = {"Niedersachsen"}, {"Sachsen-Anhalt"}
+    assert chip_split("positive", ["train", "test"], None, val, test) == "test"
+    assert chip_split("positive", ["val", "train"], None, val, test) == "val"
+    assert chip_split("positive", ["train"], None, val, test) == "train"
+    assert chip_split("negative", [], "Sachsen-Anhalt", val, test) == "test"
+    assert chip_split("negative", [], "Niedersachsen", val, test) == "val"
+    assert chip_split("negative", [], "Bayern", val, test) == "train"
+
+
+def test_leakage_check_drops_train_and_val_chips_that_overlap_test() -> None:
+    grid = _grid()
+    index = pd.DataFrame(
+        {
+            "chip_id": ["test_chip", "val_overlap_test", "train_overlap_test", "val_clear", "train_clear"],
+            "tile": ["T"] * 5,
+            "split": ["test", "val", "train", "val", "train"],
+            "col_off": [0, 256, 256, 900, 1100],
+            "row_off": [0, 256, 256, 900, 1100],
+            "size_px": [512, 512, 512, 100, 100],
+            "keep": [True] * 5,
+        }
+    )
+    result = finalize_index(index, {"T": grid}).set_index("chip_id")["keep"].to_dict()
+    assert result == {
+        "test_chip": True,
+        "val_overlap_test": False,
+        "train_overlap_test": False,
+        "val_clear": True,
+        "train_clear": True,
+    }

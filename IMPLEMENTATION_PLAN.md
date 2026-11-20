@@ -181,12 +181,12 @@ Design choices:
 
 Started 2026-11-20, after the Phase 0 gate passed (object F1 at IoU 0.5 = 0.666).
 
-### Open decisions (proposals, awaiting user approval)
+### Decisions (accepted 2026-11-20)
 
-- **O1 Test split.** Phase 0 chose the checkpoint and reported on the same validation split. Phase 1 compares architectures, so it needs a held-out test set. Proposal: keep Niedersachsen and Bayern for validation (checkpoint choice), and hold out two more Bundesländer with at least 500 positive polygons each, picked from `split_summary.csv`. Report only the test split in the bake-off table.
-- **O2 Model list M1 to M6.** Proposal: M1 YOLO11s-seg (Phase 0 reference, same data), M2 SegFormer-B0, M3 SegFormer-B1, M4 U-Net++ ConvNeXt-Tiny, M5 U-Net++ EfficientNetV2-S, M6 YOLO11m-seg. M6 is only a suggestion.
-- **O3 Semantic output to instances.** SegFormer and U-Net++ predict pixel masks, but object F1 counts instances. Proposal: threshold the sigmoid at 0.5, split the mask into connected components (8-connectivity), and drop components under `chips.min_fragment_px` pixels. Same object metrics as Phase 0.
-- **O4 Training budget.** Proposal: 80-epoch cap, AdamW, batch 6, AMP, and early stopping on the custom object F1 (patience 12) for all six models. Phase 0 used Ultralytics' own fitness, so the two budgets are not identical. That is a difference the report should state.
+- **O1 Test split.** Validation: Niedersachsen and Bayern (checkpoint choice). Test: Baden-Württemberg (612 positive polygons) and Sachsen-Anhalt (839), held out from training. The bake-off table reports the test split only. Config: `configs/phase1_bakeoff.yaml`.
+- **O2 Model list.** M1 YOLO11s-seg (Phase 0 reference, retrained on the Phase 1 split), M2 SegFormer-B0, M3 SegFormer-B1, M4 U-Net++ ConvNeXt-Tiny, M5 U-Net++ EfficientNetV2-S, M6 YOLO11m-seg.
+- **O3 Semantic output to instances.** Sigmoid threshold 0.5, connected components (8-connectivity), fragments under `chips.min_fragment_px` pixels dropped. Same object metrics as Phase 0.
+- **O4 Training budget.** 80-epoch cap, AdamW, batch 6 with gradient accumulation to nbs 24, AMP, cosine learning rate, and early stopping on object F1 (patience 12) for all six models. Phase 0 used Ultralytics' own fitness for early stopping, so the two budgets are not identical. The report states this.
 
 ### Tasks
 
@@ -303,7 +303,12 @@ Phase 0 gate: Tasks 1 to 14 done, and object F1 at IoU 0.5 is at least 0.65. Pha
   - Task 14: `scripts/phase0_baseline.py` runs each stage in order and skips a stage whose output exists. `--dry-run` prints the plan. The end-to-end run was checked on the existing outputs. A full from-scratch run was not repeated.
   - Known caveats are listed in `README.md`. The checkpoint was chosen on the same validation split it is reported on, so 0.666 is optimistic.
   - Tests: 61 pass, 1 skipped (network).
-- Phase 1 started (2026-11-20). Added `transformers`, `segmentation-models-pytorch`, and `timm` with `uv add`. Built the adapters and mask rasterization (Tasks 15 and 16, code and shape/area tests). Full suite: 70 pass, 1 skipped. Waiting on decisions O1 to O4 in Section 6 before any training run.
+- Phase 1 started (2026-11-20). Added `transformers`, `segmentation-models-pytorch`, and `timm` with `uv add`. Phase 0 committed first (commit 19a8aba).
+  - Test split implemented (`split.test_bundeslaender`, Phase 1 config only). Positive chips follow their labels, negative chips their Bundesland. Leakage check covers test over val over train. Chip index re-split in place with `chips.resplit_tiles`. Chip GeoTIFFs unchanged. Counts: train 7,631, val 7,409, test 2,786 chips (YOLO export in `data/yolo_p1`).
+  - Phase 0 stays reproducible: its config has an empty test list. Running `phase1_bakeoff.yaml` rewrote `data/processed/gmpv_splits.parquet` and the chip index split columns.
+  - Adapters: fixed the timm U-Net++ encoders. `encoder_weights=True` loads the pretrained weights. The earlier value `"imagenet"` only gave a warning and random weights.
+  - Semantic training loop (`src/models/semantic_train.py`): BCE plus Dice, AdamW, cosine schedule, AMP, gradient accumulation to nbs 24, object-F1 early stopping (patience 12). YOLO models use the same early-stop rule when `eval.early_stop_patience` is set.
+  - One-epoch smoke test for all six models (separate folder, deleted afterwards). Peak VRAM under 6 GB for every model. Full bake-off started: `scripts/phase1_bakeoff.py`, log `data/p1_bakeoff.log`.
 - Open decision (blocking the full Task 6 run): scene budget and schedule.
   - Option A: cloud < 30%, about 8 scenes per tile, about 29 h total, best coverage.
   - Option B: cloud < 15%, about 4 to 5 scenes per tile, about 15 h, more gaps in cloudy areas, which need a fallback.
