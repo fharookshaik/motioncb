@@ -10,8 +10,9 @@ wheels/
 .venv
 
 # Project Specific
-data/
+/data/
 experiments/
+runs/
 *.pt
 *.onnx
 .pytest_cache/

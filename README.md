@@ -1,0 +1,97 @@
+# MotionCB
+
+Detection and segmentation of ground-mounted solar installations in Germany, using open Sentinel-2 imagery
+(RGB, 10 m) and the V20260203 solar ground truth.
+
+Status: Phase 0 (baseline) is complete. See `IMPLEMENTATION_PLAN.md` for decisions and task status.
+
+## Phase 0 result
+
+YOLO11s-seg, trained on the Phase 0 split (training: all Bundesländer except Niedersachsen and Bayern;
+validation: Niedersachsen and Bayern). Checkpoint selected by object F1 on validation (epoch 41 of 44).
+
+| Metric (validation, 7,541 chips) | IoU 0.3 | IoU 0.5 |
+|---|---|---|
+| Object F1, Hungarian matching | 0.727 | 0.666 |
+
+Gate from the plan: object F1 at IoU 0.5 of at least 0.65. Result: pass.
+
+Full tables, size strata, and overlays: `experiments/phase0_yolov11s/report.md`.
+
+Caveat: the checkpoint was chosen on the same validation split it is reported on, so 0.666 is optimistic.
+A separate held-out split is needed for an unbiased number.
+
+## Setup
+
+Requirements: Python 3.12, [uv](https://docs.astral.sh/uv/), an NVIDIA GPU with a CUDA build of PyTorch
+(this project used CUDA 12.8 wheels, see `pyproject.toml`).
+
+```powershell
+uv sync
+uv run pytest
+```
+
+Use `uv` for every Python command. Do not use `pip install` in this environment.
+
+### Environment note (Windows, this machine)
+
+Machine-level variables from a PostgreSQL install break network and raster code:
+
+- `CURL_CA_BUNDLE` points to a missing file, which breaks Planetary Computer requests.
+- `PROJ_LIB` and `GDAL_DATA` point to PostgreSQL's PROJ and GDAL data, which breaks rasterio writes.
+
+Clear them in each PowerShell session before running the pipeline:
+
+```powershell
+Remove-Item Env:CURL_CA_BUNDLE, Env:PROJ_LIB, Env:GDAL_DATA -ErrorAction SilentlyContinue
+```
+
+The machine settings are unchanged. Remove the variables from the system only if they are not needed elsewhere.
+
+## Data
+
+Place the inputs under `data/raw/`:
+
+- `data/raw/V20260203/gpkg/Solar_Energy_V20260203.gpkg` and `Solar_Energy_Polygons_V20260203.gpkg`
+- `data/raw/bkg_vg250/vg250_ebenen_0101/DE_VG250.gpkg` (BKG VG250)
+
+Sentinel-2 L2A scenes come from Microsoft Planetary Computer and need no account.
+
+Credits and licences:
+
+- Ground truth: V20260203, licence dl-de/by-2-0, by Manske and UFZ. Cite the authors in any use.
+- Administrative boundaries: BKG VG250, under the BKG terms of use (`nutzungsbedingungen_vg250.pdf`).
+- Imagery: Copernicus Sentinel-2 data via Microsoft Planetary Computer.
+
+Code licence: AGPL-3.0, because Ultralytics is AGPL-3.0 (decision D12).
+
+## Pipeline
+
+The end-to-end entry point runs each stage in order and skips a stage whose output exists:
+
+```powershell
+uv run python scripts/phase0_baseline.py --dry-run          # print the stage plan
+uv run python scripts/phase0_baseline.py exp_id=phase0_yolov11s
+```
+
+Stages: `gt` (ground truth), `splits` (VG250 split), `composites` (Sentinel-2 summer composites per tile),
+`chips` (512 px chips and master index), `export` (YOLO-seg dataset, PNG images), `train`, `report`.
+
+Settings live in `configs/phase0_baseline.yaml`. Override any value on the command line, for example
+`gt.min_area_ha=0.5`. Each run writes `experiments/<exp_id>/config.yaml`, `metadata.json`, and the
+checkpoints, `metrics.csv` (one row per epoch), and `report.md`.
+
+Training runs on the GPU in the background. Redirect its output to a log file.
+
+## Known limitations
+
+- The ground truth has no rooftop class. Rooftop PV is unlabelled, so rooftop-heavy areas can show
+  false positives that are real panels.
+- Negative chips are sampled only from tiles that own a positive polygon. Tile 33TUN has 1,199 km² of
+  negative zone and receives no negatives.
+- Three positive polygons lie outside all composite footprints and have no chip.
+- Resuming an interrupted run restores the model and optimizer, but not the augmentation random state.
+  The resumed epoch is therefore equivalent, not bit-identical.
+- Epoch 44 of `phase0_yolov11s` is a duplicate of epoch 43 on every metric. It was logged by the final
+  evaluation after early stopping. It does not affect the selected checkpoint (epoch 41).
+- Validation is 88% Bayern, so the result describes that region most.

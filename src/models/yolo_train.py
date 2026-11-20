@@ -1,0 +1,214 @@
+"""YOLO11s-seg training wrapper (Task 11) and the per-epoch object-F1 callback (Task 12).
+
+Checkpoint choice: after each epoch, the callback scores the latest checkpoint on the validation
+split. It appends one row to metrics.csv and copies the best checkpoint (highest primary object
+F1) to checkpoints/best_object_f1.pt. The Ultralytics fitness value is not used for reporting.
+"""
+
+from __future__ import annotations
+
+import csv
+import json
+import shutil
+from pathlib import Path
+from typing import Any
+
+from omegaconf import DictConfig
+
+from src.models.evaluate import load_gt_polygons, predict_polygons, score_dataset
+
+METRIC_FIELDS = [
+    "epoch",
+    "f1", "precision", "recall", "tp", "fp", "fn",
+    "f1_iou_low", "precision_iou_low", "recall_iou_low",
+    "f1_greedy", "pixel_iou", "pixel_dice", "pixel_precision", "pixel_recall",
+]
+
+
+def train_kwargs(cfg: DictConfig, data_yaml: Path, project: Path) -> dict[str, Any]:
+    """Map the Hydra train.* keys to Ultralytics train() arguments.
+
+    Gradient accumulation is set through nbs: Ultralytics accumulates round(nbs / batch) steps.
+    """
+    t = cfg.train
+    return {
+        "data": str(data_yaml),
+        "imgsz": int(t.imgsz),
+        "batch": int(t.batch),
+        "epochs": int(t.epochs),
+        "patience": int(t.patience),
+        "optimizer": str(t.optimizer),
+        "lr0": float(t.lr0),
+        "weight_decay": float(t.weight_decay),
+        "cos_lr": bool(t.cos_lr),
+        "amp": bool(t.amp),
+        "workers": int(t.workers),
+        "nbs": int(t.nbs),
+        "seed": int(cfg.seed),
+        "project": str(project.resolve()),
+        "name": "train",
+        "exist_ok": True,
+    }
+
+
+def row_from_scores(epoch: int, scores: dict[str, Any], primary_iou: float) -> dict[str, Any]:
+    """One metrics row. Primary is Hungarian matching at primary_iou. The low IoU row is the
+    other threshold in eval.iou_thresholds, and greedy is the secondary column."""
+    primary = scores[f"hungarian@{primary_iou}"]
+    low_key = next(k for k in scores if k.startswith("hungarian@") and k != f"hungarian@{primary_iou}")
+    low = scores[low_key]
+    greedy = scores[f"greedy@{primary_iou}"]
+    pixel = scores["pixel"]
+    return {
+        "epoch": epoch,
+        "f1": round(primary["f1"], 6),
+        "precision": round(primary["precision"], 6),
+        "recall": round(primary["recall"], 6),
+        "tp": primary["tp"],
+        "fp": primary["fp"],
+        "fn": primary["fn"],
+        "f1_iou_low": round(low["f1"], 6),
+        "precision_iou_low": round(low["precision"], 6),
+        "recall_iou_low": round(low["recall"], 6),
+        "f1_greedy": round(greedy["f1"], 6),
+        "pixel_iou": round(pixel["iou"], 6),
+        "pixel_dice": round(pixel["dice"], 6),
+        "pixel_precision": round(pixel["precision"], 6),
+        "pixel_recall": round(pixel["recall"], 6),
+    }
+
+
+def record_epoch(
+    run_dir: Path,
+    epoch: int,
+    row: dict[str, Any],
+    last_ckpt: Path,
+) -> bool:
+    """Write the row for one epoch and update the best checkpoint.
+
+    Rows with epoch >= this epoch are dropped first, so a resumed run does not keep rows from
+    epochs it is about to repeat. Returns True when this epoch is the new best.
+    """
+    csv_path = run_dir / "metrics.csv"
+    rows: list[dict[str, Any]] = []
+    if csv_path.exists():
+        with csv_path.open(encoding="utf-8-sig") as fh:
+            rows = [{k: float(v) if k not in ("epoch",) else int(v) for k, v in r.items()}
+                    for r in csv.DictReader(fh)]
+        rows = [r for r in rows if r["epoch"] < epoch]
+    previous_best = max((r["f1"] for r in rows), default=-1.0)
+    rows.append(row)
+
+    with csv_path.open("w", newline="", encoding="utf-8") as fh:
+        writer = csv.DictWriter(fh, fieldnames=METRIC_FIELDS)
+        writer.writeheader()
+        writer.writerows(rows)
+    (run_dir / "metrics.json").write_text(json.dumps(rows, indent=2), encoding="utf-8")
+
+    is_best = row["f1"] > previous_best
+    if is_best:
+        checkpoints = run_dir / "checkpoints"
+        checkpoints.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(last_ckpt, checkpoints / "best_object_f1.pt")
+    return is_best
+
+
+class ObjectF1Callback:
+    """Ultralytics on_fit_epoch_end callback. Scores the validation split after each epoch."""
+
+    def __init__(
+        self,
+        run_dir: Path,
+        val_images: Path,
+        val_labels: Path,
+        size: int,
+        conf: float,
+        iou_thresholds: list[float],
+        primary_iou: float,
+    ) -> None:
+        self.run_dir = run_dir
+        self.val_images = val_images
+        self.val_labels = val_labels
+        self.size = size
+        self.conf = conf
+        self.iou_thresholds = iou_thresholds
+        self.primary_iou = primary_iou
+
+    def score_epoch(self, epoch: int, last: Path) -> None:
+        """Score the checkpoint `last` as epoch `epoch` (1-based) and record the row."""
+        from ultralytics import YOLO
+
+        images = sorted(self.val_images.glob("*.png"))
+        model = YOLO(str(last))
+        preds = predict_polygons(model, images, self.conf, self.size)
+        gts = {p.stem: load_gt_polygons(self.val_labels / f"{p.stem}.txt", self.size) for p in images}
+        scores = score_dataset(gts, preds, self.size, self.iou_thresholds)
+        row = row_from_scores(epoch, scores, self.primary_iou)
+        is_best = record_epoch(self.run_dir, epoch, row, last)
+        print(
+            f"[object-F1] epoch {epoch}: F1@{self.primary_iou}={row['f1']:.4f} "
+            f"P={row['precision']:.4f} R={row['recall']:.4f}{' (best)' if is_best else ''}",
+            flush=True,
+        )
+
+    def __call__(self, trainer: Any) -> None:
+        epoch = int(trainer.epoch) + 1
+        last = Path(trainer.wdir) / "last.pt"
+        if not last.exists() or epoch > int(trainer.epochs):
+            # Ultralytics also calls this hook after the final evaluation. Only real epochs count.
+            return
+        self.score_epoch(epoch, last)
+
+
+def recorded_epochs(run_dir: Path) -> set[int]:
+    """Epoch numbers that already have a row in metrics.csv."""
+    csv_path = run_dir / "metrics.csv"
+    if not csv_path.exists():
+        return set()
+    with csv_path.open(encoding="utf-8-sig") as fh:
+        return {int(r["epoch"]) for r in csv.DictReader(fh)}
+
+
+def checkpoint_epoch(last: Path) -> int | None:
+    """Number of completed epochs stored in a mid-run checkpoint (1-based).
+
+    Ultralytics writes epoch -1 in the final checkpoint of a finished run. That returns None.
+    """
+    import torch
+
+    ckpt = torch.load(last, map_location="cpu", weights_only=False)
+    epoch = int(ckpt["epoch"])
+    return None if epoch < 0 else epoch + 1
+
+
+def train(cfg: DictConfig, run_dir: Path, data_yaml: Path, resume: bool = False) -> None:
+    """Train YOLO11s-seg with the Phase 0 settings and the object-F1 callback.
+
+    resume=True continues from run_dir/train/weights/last.pt with the same arguments.
+    The checkpoint is saved before the callback writes its row. If the run stopped in between,
+    the row for the checkpoint's epoch is missing, so it is scored here before training continues.
+    """
+    from ultralytics import YOLO
+
+    yolo_root = data_yaml.parent
+    callback = ObjectF1Callback(
+        run_dir=run_dir,
+        val_images=yolo_root / "images" / "val",
+        val_labels=yolo_root / "labels" / "val",
+        size=int(cfg.train.imgsz),
+        conf=float(cfg.eval.conf),
+        iou_thresholds=[float(v) for v in cfg.eval.iou_thresholds],
+        primary_iou=float(cfg.eval.primary_iou),
+    )
+    if resume:
+        last = run_dir / "train" / "weights" / "last.pt"
+        done_epoch = checkpoint_epoch(last)
+        if done_epoch is not None and done_epoch not in recorded_epochs(run_dir):
+            callback.score_epoch(done_epoch, last)
+        model = YOLO(str(last))
+        model.add_callback("on_fit_epoch_end", callback)
+        model.train(resume=True)
+    else:
+        model = YOLO(str(cfg.train.model))
+        model.add_callback("on_fit_epoch_end", callback)
+        model.train(**train_kwargs(cfg, data_yaml, run_dir))

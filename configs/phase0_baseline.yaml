@@ -1,0 +1,80 @@
+# Phase 0 baseline configuration (YOLOv11s-seg, RGB, Germany).
+# Every important choice lives here. Override any value on the command line, e.g.:
+#   uv run python scripts/phase0_baseline.py exp_id=run_02 gt.min_area_ha=0.5
+
+exp_id: phase0_dev
+seed: 42
+
+paths:
+  gt_points: data/raw/V20260203/gpkg/Solar_Energy_V20260203.gpkg
+  gt_polygons: data/raw/V20260203/gpkg/Solar_Energy_Polygons_V20260203.gpkg
+  vg250: data/raw/bkg_vg250/vg250_ebenen_0101/DE_VG250.gpkg
+  processed: data/processed
+  chips: data/chips
+  yolo: data/yolo
+  composites: data/composites
+
+composite:
+  collection: sentinel-2-l2a
+  year: 2024
+  start: "06-01"          # MM-DD, inclusive
+  end: "08-31"            # MM-DD, inclusive
+  max_cloud_pct: 30       # scene-level cloud cover limit (Option A)
+  block_px: 2048          # processing block size; tiles are built block by block
+  tile_workers: 4         # tiles built in parallel. 8 workers overloaded blob storage (HTTP 502/503)
+  io_threads: 8           # parallel read threads per tile (4 x 8 = 32 concurrent reads)
+  tiles: null             # null = all Germany tiles; or a list such as [32UQV]
+  fallback: null          # not implemented yet: tiles with no scenes are logged and skipped
+  bands: [B04, B03, B02]  # RGB order for the output image: red, green, blue
+  resolution_m: 10
+  scl_keep: [4, 5, 6, 7]  # SCL classes: vegetation, bare soil, water, unclassified
+
+gt:
+  min_area_ha: 0.25       # supported ablation values: 0.1, 0.25, 0.5, 1.0
+  positive_locations: [Ground-mounted, Agrivoltaics, Big parking lot, Floating-mounted]
+  require_geo_accuracy: 1
+  require_area_related: 1
+  require_area_accuracy: 1
+  negative_buffer_km: 2.0
+
+split:
+  level: LAN              # VG250 layer for Bundesland polygons
+  val_bundeslaender: [Niedersachsen, Bayern]
+  block_folds: 5          # contiguous spatial block folds, reused in Phase 4
+
+chips:
+  size_px: 512
+  min_fragment_px: 10     # polygon fragments smaller than this (in pixels) are dropped after clipping
+  jitter_px: 128          # random offset applied when centering a chip on a positive
+  negatives_per_positive: 1.0
+  stretch_max_reflectance: 0.20  # fixed uint8 stretch: 0.20 reflectance maps to 255 (~99th percentile)
+  min_free_gb: 20         # the chip build stops before a tile when free disk space on the chips drive is below this
+
+export:
+  yolo_format: png
+
+train:
+  model: yolo11s-seg.pt
+  imgsz: 512
+  batch: 6
+  epochs: 80
+  patience: 12
+  optimizer: AdamW
+  lr0: 0.0001
+  weight_decay: 0.01
+  cos_lr: true
+  amp: true
+  workers: 4
+  nbs: 24                 # nominal batch size; round(24 / 6) = 4 gradient accumulation steps
+
+eval:
+  conf: 0.25              # confidence threshold for predicted instances
+  iou_thresholds: [0.3, 0.5]
+  primary_iou: 0.5
+  size_bins_ha: [1.0, 5.0]   # small < 1 ha, medium 1 to 5 ha, large > 5 ha
+
+hydra:
+  run:
+    dir: experiments/${exp_id}
+  job:
+    chdir: false

@@ -177,11 +177,22 @@ Design choices:
 
 ---
 
-## 6. Phase 1: Architecture Bake-off (outline, detail when started)
+## 6. Phase 1: Architecture Bake-off
 
-- **Task 15: SegFormer-B0 and B1 adapter.** Polygons rasterized to semantic masks. Hugging Face `transformers`. Same metric code. Tests: rasterization area matches polygon area. Demo: one epoch runs, metrics in the same table format.
-- **Task 16: U-Net++ adapters (ConvNeXt-Tiny, EfficientNetV2-S).** `segmentation-models-pytorch`. Tests: output shapes. Demo: one epoch per variant.
-- **Task 17: Bake-off run (M1 to M6).** Same data, splits, seed, and budget. Record VRAM and throughput. Tests: identical metric columns. Demo: comparison table (CSV and Markdown).
+Started 2026-11-20, after the Phase 0 gate passed (object F1 at IoU 0.5 = 0.666).
+
+### Open decisions (proposals, awaiting user approval)
+
+- **O1 Test split.** Phase 0 chose the checkpoint and reported on the same validation split. Phase 1 compares architectures, so it needs a held-out test set. Proposal: keep Niedersachsen and Bayern for validation (checkpoint choice), and hold out two more Bundesländer with at least 500 positive polygons each, picked from `split_summary.csv`. Report only the test split in the bake-off table.
+- **O2 Model list M1 to M6.** Proposal: M1 YOLO11s-seg (Phase 0 reference, same data), M2 SegFormer-B0, M3 SegFormer-B1, M4 U-Net++ ConvNeXt-Tiny, M5 U-Net++ EfficientNetV2-S, M6 YOLO11m-seg. M6 is only a suggestion.
+- **O3 Semantic output to instances.** SegFormer and U-Net++ predict pixel masks, but object F1 counts instances. Proposal: threshold the sigmoid at 0.5, split the mask into connected components (8-connectivity), and drop components under `chips.min_fragment_px` pixels. Same object metrics as Phase 0.
+- **O4 Training budget.** Proposal: 80-epoch cap, AdamW, batch 6, AMP, and early stopping on the custom object F1 (patience 12) for all six models. Phase 0 used Ultralytics' own fitness, so the two budgets are not identical. That is a difference the report should state.
+
+### Tasks
+
+- **Task 15: SegFormer-B0 and B1 adapter.** Done in code: `src/models/adapters.py` (common interface, output at input size) and `src/data/semantic_masks.py` (polygon to mask). Tests: 9 Phase 1 tests pass, including rasterized area within 3% of polygon area. Still to do: shared semantic training loop (BCE plus Dice loss) and a one-epoch demo, pending O4.
+- **Task 16: U-Net++ adapters (ConvNeXt-Tiny, EfficientNetV2-S).** Done in code: same adapter file. Tests: output shape for all four architectures. Still to do: one-epoch demo per variant.
+- **Task 17: Bake-off run (M1 to M6).** Same data, splits, seed, and budget for every model. Record VRAM peak and throughput (chips per second). Output: one CSV and one Markdown table with identical metric columns. Tests: identical metric columns. Demo: comparison table.
 
 ## 7. Phase 2: Input Modality and Temporal (outline)
 
@@ -213,19 +224,19 @@ Design choices:
 Update this section as tasks finish. Newer sessions start at the first unchecked task.
 
 - [x] Task 1: Project scaffold and environment (done; see session log)
-- [ ] Task 2: Config and experiment folder
-- [ ] Task 3: Ground-truth cleaning
-- [ ] Task 4: Spatial splits from VG250
-- [ ] Task 5: Sentinel-2 access, one scene
-- [ ] Task 6: Cloud-masked composite per tile
-- [ ] Task 7: Chip generation (pilot area)
-- [ ] Task 8: Full-Germany chip build
-- [ ] Task 9: YOLO-seg dataset export (PNG)
-- [ ] Task 10: Evaluation metrics
-- [ ] Task 11: Training wrapper for YOLO11s-seg
-- [ ] Task 12: Per-epoch object-F1 callback and checkpoint choice
-- [ ] Task 13: Full Phase 0 baseline and report
-- [ ] Task 14: End-to-end Phase 0 entry point
+- [x] Task 2: Config and experiment folder
+- [x] Task 3: Ground-truth cleaning
+- [x] Task 4: Spatial splits from VG250
+- [x] Task 5: Sentinel-2 access, one scene
+- [x] Task 6: Cloud-masked composite per tile (done: 69 of 69 tiles on disk, Option A: cloud < 30%)
+- [x] Task 7: Chip generation (pilot 31UGQ done; full Germany build not started)
+- [x] Task 8: Full-Germany chip build (18,251 chips, 69 tiles)
+- [x] Task 9: YOLO-seg dataset export (PNG)
+- [x] Task 10: Evaluation metrics
+- [x] Task 11: Training wrapper for YOLO11s-seg
+- [x] Task 12: Per-epoch object-F1 callback and checkpoint choice
+- [x] Task 13: Full Phase 0 baseline and report (object F1 at IoU 0.5 = 0.666, gate passed)
+- [x] Task 14: End-to-end Phase 0 entry point
 
 Phase 0 gate: Tasks 1 to 14 done, and object F1 at IoU 0.5 is at least 0.65. Phase 1 does not start before the gate passes.
 
@@ -236,6 +247,68 @@ Phase 0 gate: Tasks 1 to 14 done, and object F1 at IoU 0.5 is at least 0.65. Pha
   - Deviation D18: Ultralytics requires `opencv-python`, while albumentations requires `opencv-python-headless`. `pyproject.toml` overrides `opencv-python` out, so only the headless build remains. Both packages write to the same `cv2` folder, so do not run `uv sync` with the GUI build present. Reinstall the headless build with `uv sync --reinstall-package opencv-python-headless` if `cv2` goes missing.
   - Not installed yet, to be added when first used: `fiona` (replaced by `pyogrio`), `torchgeo` (Phase 1), `stackstac`, `tyro`, `rich`, `tqdm`, `earthengine-api`, `seaborn`, `plotly`, `wandb`, `jupyter`.
   - Folders created: `configs/`, `src/{data,models,utils}/` with `__init__.py`, `scripts/`, `tests/`, `experiments/`, `notebooks/`. `.gitignore` covers `experiments/`, `*.pt`, `*.onnx`, and cache folders.
+- Task 2 done. `configs/phase0_baseline.yaml` holds all Phase 0 settings. `src/utils/run.py` writes `config.yaml` and `metadata.json` (git commit, uv.lock hash, hardware, seed). Run with `uv run python scripts/phase0_baseline.py exp_id=dev_001`. Tests: 5 pass.
+  - Git commit shows `unknown` because the repo has no commits yet.
+- Task 3 done. `src/data/prepare_gt.py`. Ground truth: points and polygons are EPSG:4326. The polygon `area_size` is in hectares and matches geometry areas in EPSG:3035. Every point is in a positive class, so the location filter removes nothing. There is no rooftop class in this file. Rooftop PV is unlabelled, so rooftop-heavy areas may produce false positives in evaluation. Report this as a caveat.
+  - Output: 9,133 polygons after filters (from 10,984), 12,493 points. Files in `data/processed/`: `gmpv_positives.gpkg` (layers `polygons`, `points`), `gmpv_positives.parquet`, `negative_zone.gpkg` (277,824 km2), `gt_filter_report.csv`. All in EPSG:3035.
+  - Germany outline comes from `vg250_sta` with `GF == 4` (land). Other `GF` values are sea and water, and including them made the zone wrong (381,629 km2 instead of 357,185 km2).
+  - 8 polygons have points with conflicting locations. The most frequent location is used.
+  - Tests: 7 pass.
+- Task 4 done. `src/data/splits.py`. Bundesland names come from `vg250_lan`, `GF == 4` (16 states). Each polygon uses its representative point. Border points go to the alphabetically first state. 5 polygons lie outside every state and go to the nearest state.
+  - Phase 0 split: validation 3,821 polygons (Bayern 3,378, Niedersachsen 443), training 5,312. Bayern is 88% of validation.
+  - Block folds: k-means in km on representative points, k=5. Clusters are compact but not guaranteed contiguous.
+  - Outputs: `data/processed/gmpv_splits.parquet`, `split_summary.csv`, `split_map.png`.
+  - Tests: 4 pass.
+- Task 5 done. `src/data/stac.py`. Reflectance offset -1000 applies for processing baseline 04.00 and later. Preview at `data/processed/previews/scene_check.png` was checked by eye: the ground-truth outlines sit on the solar park fields.
+  - Network test is skipped unless `RUN_NETWORK_TESTS=1`.
+- Task 6 code and checks done. `src/data/composites.py`.
+  - Tiles are processed in 2048 px blocks. Tile search filters on `s2:mgrs_tile`, which is much faster than a bounding-box search.
+  - Timing on T32UQV with 8 scenes (cloud < 30%): about 30 s per block, so about 18 min per tile (36 blocks). Output is about 15 MB per block, so about 0.5 GB per tile.
+  - Quality check: the composite is cloud-free and shows clean field, forest, and road detail. Preview at `data/composites/previews_32UQV_topleft.png`.
+  - Full Germany touches 96 tiles with cloud < 30%, so about 29 h of compute and about 50 GB on disk. Waiting on the user to choose the scene budget (cloud threshold) and run schedule.
+  - Tests: 7 pass.
+- Environment fixes needed in every shell that runs network or raster code. These are machine-level variables pointing at a PostgreSQL install:
+  - `CURL_CA_BUNDLE` points to a missing file. This breaks Planetary Computer requests.
+  - `PROJ_LIB` and `GDAL_DATA` point to PostgreSQL's PROJ and GDAL data. This breaks rasterio writes (missing `proj.db`).
+  - Clear them for the session with `Remove-Item Env:CURL_CA_BUNDLE, Env:PROJ_LIB, Env:GDAL_DATA`. Do not change the machine's global settings without asking. Document this in the README.
+- Task 6 running (Option A approved by the user). Full run started as a background process, which writes `data/composites/<tile>_2024_summer.tif`. Each tile takes about 23 min.
+  - Restart the build: `Start-Process uv -ArgumentList 'run','python','-m','src.data.composites'` with stdout and stderr logged to `data/composites/`. Finished tiles are skipped. Failed tiles are logged in `build_log.csv` and retried on the next run.
+  - First run failure: tile 31UFS has two scenes at the same acquisition time. Odc merges them and the offsets break. Fixed by keeping one scene per timestamp (newer processing baseline, then less cloud). Test added.
+  - Selected tiles: 69 (1 km2 overlap with the land outline). 65 of 69 contain positives. 31UFS, 31UFT, 31UFU, and 31UFV contain none.
+- Task 7 code written in `src/data/chips.py`, with 6 synthetic-grid tests passing.
+  - Chips are built one tile at a time. Positive chips are 512 px, centred on each polygon's representative point, with ±128 px jitter. Negatives are fully inside the 2 km negative zone and get a split by Bundesland.
+  - Stretch: fixed 0.20 reflectance maps to 255. The 99th percentile of red in the pilot composite is 0.198.
+  - Leakage control: train chips that overlap any val chip window are dropped at merge time (`finalize_index`). This needs the merge step, which is part of Task 8.
+  - Pilot must use a tile with positives. 31UFS has none. The next positive tile in the build order is 31UGQ (95 positives).
+- Task 6 closed (checked 2026-11-19). 69 of 69 selected tiles are on disk. The selection was recomputed with the same STAC query and matches the files exactly. No `.part.tif` files remain. Every file is 10980 x 10980, uint16, 3 bands, nodata 0. `build_log.csv` has 67 rows. 31UFS and 31UFT have no rows, but their files are complete.
+  - Correction: 31UFU and 31UFV are not in the selected list. The earlier note that they were selected was wrong.
+- Task 7 pilot done on 31UGQ (Saarland and Rheinland-Pfalz, all train split, so the pilot has no validation chips). 95 positive and 95 negative chips. Checks pass: shape, dtype, geotransform, labels inside chips, negatives at least 2.1 km from any positive, identical index on rerun with seed 42. Preview: `data/chips/previews/pilot_31UGQ_grid.png`. Full Germany chip build (Task 8) was approved and run; see the next entry.
+- Task 8 done (2026-11-19). Full build: 69 tiles, 18,251 chips (9,130 positive, 9,121 negative), 12.15 GB of chip GeoTIFFs. After the leakage check, 18,029 chips are kept. Master index `data/chips/chips_index.parquet`, labels `data/chips/chip_labels.parquet` (EPSG:3035).
+  - Bug found and fixed: MGRS footprints overlap by about 5 km, so one polygon near a tile edge got a positive chip in each tile. The first build had 13,577 positive chips for 9,130 polygons. Each polygon now has one owner tile (nearest footprint centre among footprints that contain it). Only the owner tile anchors the chip. Labels still come from all positives. The old output was deleted during cleanup (2026-11-19).
+  - Added `chips.min_free_gb: 20`. The build stops before a tile when free space on the chips drive is below this. Each tile failure is logged to `data/chips/build_log.csv` and does not stop the run.
+  - Tile 33UVP has a 512 px negative zone with room for only 9 windows. It gets 9 negatives, not 22. The positive count is unchanged.
+  - Tiles 31UFS, 31UFT, 32UMG, and 33UWS have no positives. They have empty indexes and are skipped on resume. Tile 33TUN has 4 positives in its footprint, but its owner tiles are neighbours, so it gets no chips. Negatives are only sampled in tiles that own a positive. Tile 33TUN's 1,199 km² of negative zone is therefore unused. Left as is, by user decision.
+  - Three positive polygons lie outside every composite footprint, so they have no chip.
+  - Rerun: all 69 tiles are skipped, and the totals match the first run. Tests: 37 pass, 1 skipped (network).
+  - Not done: a deliberate interruption test. Resume is by index file, so an interrupted tile is rebuilt on the next run.
+- Phase 0 complete (2026-11-19 to 2026-11-20).
+  - Task 9: PNG export of 18,029 kept chips (train 10,488, val 7,541). Label files are in chip pixels, normalized. Output in `data/yolo/`.
+  - Task 10: `src/utils/metrics.py`. Hungarian matching is primary and greedy is secondary. Pixel metrics are chip-level unions.
+  - Task 11: `src/models/yolo_train.py`. YOLO11s-seg with the Phase 0 settings. `nbs=24` with batch 6 gives 4 gradient steps.
+  - Task 12: per-epoch callback scores `last.pt` on validation. It writes one row per epoch to `metrics.csv` and copies the best checkpoint to `checkpoints/best_object_f1.pt`.
+  - Bug found and fixed during training: passing all 7,541 val paths to `predict` at once ran out of GPU memory. Predictions now go in chunks of 64. The first training attempt was restarted from scratch.
+  - Task 13: run `phase0_yolov11s`. Stopped by Ultralytics early stopping (patience 12 on its own fitness) after epoch 44. Best checkpoint is epoch 41, object F1 at IoU 0.5 = 0.6656. Report at `experiments/phase0_yolov11s/report.md`. Gate passed.
+  - Resume test (on the 12-chip smoke set): run stopped after epoch 2's checkpoint. Resume continued correctly. Epoch 2's metrics row was missing, so the resume path now scores the checkpoint's epoch when its row is absent. Epoch 3 losses differ between straight and resumed runs (2.48 vs 5.48) because the augmentation random state is not saved. Epochs 1 and 2 matched exactly.
+  - Resume bug fixed: a finished checkpoint stores `epoch = -1`, which the helper read as epoch 0. Finished checkpoints are now skipped.
+  - Task 14: `scripts/phase0_baseline.py` runs each stage in order and skips a stage whose output exists. `--dry-run` prints the plan. The end-to-end run was checked on the existing outputs. A full from-scratch run was not repeated.
+  - Known caveats are listed in `README.md`. The checkpoint was chosen on the same validation split it is reported on, so 0.666 is optimistic.
+  - Tests: 61 pass, 1 skipped (network).
+- Phase 1 started (2026-11-20). Added `transformers`, `segmentation-models-pytorch`, and `timm` with `uv add`. Built the adapters and mask rasterization (Tasks 15 and 16, code and shape/area tests). Full suite: 70 pass, 1 skipped. Waiting on decisions O1 to O4 in Section 6 before any training run.
+- Open decision (blocking the full Task 6 run): scene budget and schedule.
+  - Option A: cloud < 30%, about 8 scenes per tile, about 29 h total, best coverage.
+  - Option B: cloud < 15%, about 4 to 5 scenes per tile, about 15 h, more gaps in cloudy areas, which need a fallback.
+  - Option C: run in the background overnight with resume at tile level.
+- Plan wording: `IMPLEMENTATION_PLAN.md` still refers to a "tile composite COG" and does not mention blockwise processing. Update that wording when the run is approved.
 
 ## 12. How to continue
 
@@ -244,3 +317,16 @@ Phase 0 gate: Tasks 1 to 14 done, and object F1 at IoU 0.5 is at least 0.65. Pha
 3. Re-read that task's section here. Follow its Guidance, Tests, and Demo.
 4. Check the decisions in Section 2 before changing any default.
 5. After finishing a task, tick its box and add a line to the session log with the date and the demo result.
+
+
+### Session update: Task 6 full run (composites)
+- Full run uses Option A (cloud < 30%, 69 tiles selected, 65 of them contain positives). It runs in the background and writes `data/composites/<tile>_2024_summer.tif`.
+- Errors found and fixed during the run:
+  - HTTP 403 after about 45 min: the scene list was fetched once and its signed URLs expired. Each tile now fetches its own scene list in its own worker process.
+  - `CURL_CA_BUNDLE` pointed to a missing file, so a relaunched build failed at start. Launch with `Remove-Item Env:CURL_CA_BUNDLE, Env:PROJ_LIB, Env:GDAL_DATA` in the same command.
+  - Transient "Read failed" errors with 64 parallel reads. GDAL retries are set (6 retries, 3 s delay), and each block load retries 4 times with backoff.
+- Throughput: about 0.2 tiles/min with 4 or 8 tile workers. Blob storage bandwidth is the limit, not CPU. Expect about 5 h for the remaining tiles.
+- Block compositing uses a sort-based median: 2.8x faster than nanmedian, same results, tests pass.
+- Check: finished tiles have 100% valid pixels, except 32TLT (99.3%) and 32TQT (97.7%), where the swath ends.
+- Restart after any failure: run `uv run python -m src.data.composites` with the env vars cleared. Finished tiles are skipped and failed tiles are retried. Log: `data/composites/build_log.csv`.
+- Task 7 chips are still waiting for a finished positive tile to pilot on (31UGQ is finished).
