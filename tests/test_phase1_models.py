@@ -52,3 +52,15 @@ def test_empty_label_file_gives_all_zero_mask(tmp_path: Path) -> None:
     label = tmp_path / "chip.txt"
     label.write_text("", encoding="utf-8")
     assert int(mask_from_label_file(label, size=64).sum()) == 0
+
+def test_probability_components_become_offset_polygons() -> None:
+    from src.models.semantic_train import probability_to_polygons
+
+    prob = np.zeros((128, 128), dtype=np.float32)
+    prob[10:40, 20:50] = 0.9  # 30 x 30 block
+    prob[90:92, 90:92] = 0.9  # 4-pixel fragment, dropped by min_pixels
+    polygons = probability_to_polygons(prob, threshold=0.5, min_pixels=10)
+    assert len(polygons) == 1
+    xs, ys = polygons[0][:, 0], polygons[0][:, 1]
+    assert 19 <= xs.min() <= 21 and 48 <= xs.max() <= 50
+    assert 9 <= ys.min() <= 11 and 38 <= ys.max() <= 40

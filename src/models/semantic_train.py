@@ -40,11 +40,12 @@ IMAGENET_STD = torch.tensor([0.229, 0.224, 0.225]).view(3, 1, 1)
 class ChipDataset(Dataset):
     """RGB chip and binary semantic mask. Augmentation is a random flip and a random 90-degree turn."""
 
-    def __init__(self, yolo_root: Path, split: str, size: int, augment: bool) -> None:
+    def __init__(self, yolo_root: Path, split: str, size: int, augment: bool, with_masks: bool = True) -> None:
         self.images = sorted((yolo_root / "images" / split).glob("*.png"))
         self.label_dir = yolo_root / "labels" / split
         self.size = size
         self.augment = augment
+        self.with_masks = with_masks
 
     def __len__(self) -> int:
         return len(self.images)
@@ -52,6 +53,10 @@ class ChipDataset(Dataset):
     def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor]:
         path = self.images[index]
         image = np.asarray(Image.open(path).convert("RGB"))
+        if not self.with_masks:  # scoring reads ground truth from the label files, not from here
+            mask = np.zeros((self.size, self.size), dtype=np.uint8)
+            x = torch.from_numpy(np.ascontiguousarray(image.transpose(2, 0, 1))).float() / 255.0
+            return (x - IMAGENET_MEAN) / IMAGENET_STD, torch.zeros(1, self.size, self.size)
         mask = mask_from_label_file(self.label_dir / f"{path.stem}.txt", self.size)
         if self.augment:
             turns = np.random.randint(4)
@@ -77,20 +82,24 @@ def segmentation_loss(logits: torch.Tensor, target: torch.Tensor) -> torch.Tenso
 
 
 def probability_to_polygons(prob: np.ndarray, threshold: float, min_pixels: int) -> list[np.ndarray]:
-    """Connected components of the thresholded mask, as outer polygons in pixel coordinates."""
+    """Connected components of the thresholded mask, as outer polygons in pixel coordinates.
+
+    Each component is traced inside its own bounding box, so the cost follows the component size,
+    not the chip size.
+    """
     binary = (prob >= threshold).astype(np.uint8)
     count, labels, stats, _ = cv2.connectedComponentsWithStats(binary, connectivity=8)
     polygons: list[np.ndarray] = []
     for component in range(1, count):
-        if stats[component, cv2.CC_STAT_AREA] < min_pixels:
+        x, y, width, height, area = (int(v) for v in stats[component])
+        if area < min_pixels:
             continue
-        mask = (labels == component).astype(np.uint8)
-        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+        crop = (labels[y:y + height, x:x + width] == component).astype(np.uint8)
+        contours, _ = cv2.findContours(crop, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
         outer = max(contours, key=cv2.contourArea)
         if len(outer) >= 3:
-            polygons.append(outer.reshape(-1, 2).astype(float))
+            polygons.append(outer.reshape(-1, 2).astype(float) + np.array([x, y], dtype=float))
     return polygons
-
 
 @torch.no_grad()
 def predict_probabilities(model: torch.nn.Module, loader: DataLoader, device: torch.device) -> list[np.ndarray]:
@@ -113,6 +122,7 @@ def evaluate_split(
 ) -> tuple[dict[str, Any], dict[str, list[np.ndarray]], dict[str, list[np.ndarray]]]:
     """Scores for one split. Returns (scores, ground truth, predictions), keyed by chip stem."""
     loader = DataLoader(dataset, batch_size=8, shuffle=False, num_workers=int(cfg.train.workers))
+    dataset.with_masks = False
     probs = predict_probabilities(model, loader, device)
     size = int(cfg.train.imgsz)
     min_pixels = int(cfg.chips.min_fragment_px)
@@ -140,7 +150,7 @@ def train_semantic(cfg: DictConfig, architecture: str, run_dir: Path) -> None:
     use_amp = bool(cfg.train.amp) and device.type == "cuda"
 
     train_set = ChipDataset(yolo_root, "train", size, augment=True)
-    val_set = ChipDataset(yolo_root, "val", size, augment=False)
+    val_set = ChipDataset(yolo_root, "val", size, augment=False, with_masks=False)
     loader = DataLoader(
         train_set,
         batch_size=batch,
@@ -148,6 +158,7 @@ def train_semantic(cfg: DictConfig, architecture: str, run_dir: Path) -> None:
         num_workers=int(cfg.train.workers),
         pin_memory=device.type == "cuda",
         drop_last=False,
+        persistent_workers=int(cfg.train.workers) > 0,
     )
 
     model = build_model(architecture, pretrained=True).to(device)

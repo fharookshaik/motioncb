@@ -12,7 +12,14 @@ from typing import Any
 import numpy as np
 
 from src.data.yolo_export import denormalize_coords, parse_label_line
-from src.utils.metrics import Counts, pixel_counts, pixel_scores, rasterize, score_chip
+from src.utils.metrics import (
+    Counts,
+    iou_matrix,
+    pixel_counts,
+    pixel_scores,
+    rasterize,
+    score_from_iou,
+)
 
 
 def load_gt_polygons(label_path: Path, size: int) -> list[np.ndarray]:
@@ -67,38 +74,41 @@ def score_dataset(
 ) -> dict[str, Any]:
     """Object and pixel scores over all images.
 
+    Each chip is rasterized once and its IoU matrix is computed once. The matrix is then reused for
+    every matching method and threshold. Chips with neither ground truth nor predictions add nothing,
+    so they are skipped.
+
     Returns a dict keyed by "<method>@<iou>" with precision, recall, f1, tp, fp, fn, and size bins.
     Pixel scores (IoU, Dice, precision, recall) are under "pixel", computed from chip-level unions.
     """
-    stems = sorted(set(gt_polygons) | set(pred_polygons))
-    out: dict[str, Any] = {}
-    for method in methods:
-        for threshold in iou_thresholds:
-            total = Counts()
-            for stem in stems:
-                gt = [rasterize(p, size) for p in gt_polygons.get(stem, [])]
-                pred = [rasterize(p, size) for p in pred_polygons.get(stem, [])]
-                total.add(score_chip(gt, pred, threshold, method=method))
-            out[f"{method}@{threshold}"] = {
-                "precision": total.precision,
-                "recall": total.recall,
-                "f1": total.f1,
-                "tp": total.tp,
-                "fp": total.fp,
-                "fn": total.fn,
-                "by_bin": total.by_bin,
-            }
-
+    totals = {f"{m}@{t}": Counts() for m in methods for t in iou_thresholds}
     pixel = {"tp": 0.0, "fp": 0.0, "fn": 0.0}
-    for stem in stems:
-        gt_union = np.zeros((size, size), dtype=bool)
-        for p in gt_polygons.get(stem, []):
-            gt_union |= rasterize(p, size)
-        pred_union = np.zeros((size, size), dtype=bool)
-        for p in pred_polygons.get(stem, []):
-            pred_union |= rasterize(p, size)
+    for stem in sorted(set(gt_polygons) | set(pred_polygons)):
+        gt_masks = [rasterize(p, size) for p in gt_polygons.get(stem, [])]
+        pred_masks = [rasterize(p, size) for p in pred_polygons.get(stem, [])]
+        if not gt_masks and not pred_masks:
+            continue
+        iou = iou_matrix(gt_masks, pred_masks)
+        for method in methods:
+            for threshold in iou_thresholds:
+                totals[f"{method}@{threshold}"].add(score_from_iou(gt_masks, pred_masks, iou, threshold, method))
+
+        gt_union = np.logical_or.reduce(gt_masks) if gt_masks else np.zeros((size, size), dtype=bool)
+        pred_union = np.logical_or.reduce(pred_masks) if pred_masks else np.zeros((size, size), dtype=bool)
         counts = pixel_counts(gt_union, pred_union)
         for key in pixel:
             pixel[key] += counts[key]
+
+    out: dict[str, Any] = {}
+    for key, total in totals.items():
+        out[key] = {
+            "precision": total.precision,
+            "recall": total.recall,
+            "f1": total.f1,
+            "tp": total.tp,
+            "fp": total.fp,
+            "fn": total.fn,
+            "by_bin": total.by_bin,
+        }
     out["pixel"] = pixel_scores(pixel["tp"], pixel["fp"], pixel["fn"])
     return out

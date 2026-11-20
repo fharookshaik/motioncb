@@ -112,7 +112,17 @@ def score_chip(
     method: str = "hungarian",
 ) -> Counts:
     """Object counts for one chip, with size-bin breakdown."""
-    iou = iou_matrix(gt_masks, pred_masks)
+    return score_from_iou(gt_masks, pred_masks, iou_matrix(gt_masks, pred_masks), iou_threshold, method)
+
+
+def score_from_iou(
+    gt_masks: list[np.ndarray],
+    pred_masks: list[np.ndarray],
+    iou: np.ndarray,
+    iou_threshold: float,
+    method: str = "hungarian",
+) -> Counts:
+    """Object counts for one chip from a precomputed IoU matrix (rows: ground truth, columns: predictions)."""
     pairs = match(iou, iou_threshold, method)
     matched_gt = {g for g, _ in pairs}
     matched_pred = {p for _, p in pairs}

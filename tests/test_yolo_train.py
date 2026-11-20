@@ -105,3 +105,34 @@ def test_recorded_epochs_reads_bom_and_missing_file(tmp_path: Path) -> None:
     text = (tmp_path / "metrics.csv").read_text(encoding="utf-8")
     (tmp_path / "metrics.csv").write_text("\ufeff" + text, encoding="utf-8")
     assert recorded_epochs(tmp_path) == {1, 2}
+
+def test_callback_skips_repeated_hook_without_new_checkpoint(tmp_path: Path) -> None:
+    import os
+    import types
+
+    from src.models.yolo_train import ObjectF1Callback
+
+    wdir = tmp_path / "weights"
+    wdir.mkdir()
+    last = wdir / "last.pt"
+    last.write_bytes(b"e1")
+    trainer = types.SimpleNamespace(epoch=0, epochs=80, wdir=wdir, stop=False)
+
+    callback = ObjectF1Callback(
+        run_dir=tmp_path, val_images=tmp_path, val_labels=tmp_path, size=512, conf=0.25,
+        iou_thresholds=[0.3, 0.5], primary_iou=0.5, early_stop_patience=12,
+    )
+    calls: list[int] = []
+    callback.score_epoch = lambda epoch, ckpt: calls.append(epoch)  # type: ignore[method-assign]
+    callback._record_resources = lambda trainer, epoch: None  # type: ignore[method-assign]
+
+    callback(trainer)
+    callback(trainer)  # same checkpoint: the repeated final-evaluation call
+    assert calls == [1]
+
+    trainer.epoch = 1
+    stamp = last.stat().st_mtime_ns + 2_000_000_000
+    last.write_bytes(b"e2")
+    os.utime(last, ns=(stamp, stamp))
+    callback(trainer)
+    assert calls == [1, 2]

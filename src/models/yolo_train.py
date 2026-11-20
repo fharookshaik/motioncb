@@ -142,6 +142,7 @@ class ObjectF1Callback:
         early_stop_patience: int | None = None,
     ) -> None:
         self.early_stop_patience = early_stop_patience
+        self._last_stamp: int | None = None
         self.run_dir = run_dir
         self.val_images = val_images
         self.val_labels = val_labels
@@ -189,6 +190,14 @@ class ObjectF1Callback:
         if not last.exists() or epoch > int(trainer.epochs):
             # Ultralytics also calls this hook after the final evaluation. Only real epochs count.
             return
+        # The final evaluation calls this hook again without saving a new last.pt. Skip when the
+        # checkpoint is unchanged since the previous call, so no duplicate row is written.
+        stamp = last.stat().st_mtime_ns
+        if stamp == self._last_stamp:
+            if self.early_stop_patience is not None:
+                trainer.stop = True
+            return
+        self._last_stamp = stamp
         self.score_epoch(epoch, last)
         self._record_resources(trainer, epoch)
         if self.early_stop_patience is not None:

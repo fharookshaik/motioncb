@@ -58,7 +58,7 @@ def train_model(cfg: DictConfig, code: str, spec: dict[str, str]) -> None:
     from src.utils.run import prepare_run
 
     run_dir = bakeoff_dir(cfg) / f"{code}_{spec['name']}"
-    if (run_dir / "checkpoints" / "best_object_f1.pt").exists():
+    if (run_dir / "DONE").exists():
         print(f"[{code}] already trained, skipping", flush=True)
         return
     prepare_run(run_dir, cfg)
@@ -68,6 +68,8 @@ def train_model(cfg: DictConfig, code: str, spec: dict[str, str]) -> None:
         train_yolo(cfg, run_dir, (Path(cfg.paths.yolo) / "dataset.yaml").resolve(), resume=resume)
     else:
         train_semantic(cfg, spec["arch"], run_dir)
+    # Written only after training returns. A best checkpoint alone does not mean the model is finished.
+    (run_dir / "DONE").write_text("training finished\n", encoding="utf-8")
 
 
 def evaluate_test(cfg: DictConfig, code: str, spec: dict[str, str]) -> dict[str, object]:
