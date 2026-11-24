@@ -98,3 +98,15 @@ def test_output_is_clipped_to_valid_range() -> None:
     offsets = np.array([0], dtype=np.int32)
     out = composite_block(raw, scl, offsets, keep_classes=[4])
     assert out.max() == OUTPUT_SCALE
+
+
+def test_single_band_composite_matches_rgb_band_for_band() -> None:
+    # The NIR-only build uses one band. Its median must equal the same band from an RGB build.
+    rng = np.random.default_rng(0)
+    raw = rng.integers(1000, 5000, size=(5, 3, 8, 8), dtype=np.uint16)
+    scl = rng.choice([VEGETATION, CLOUD], size=(5, 8, 8)).astype(np.uint8)
+    offsets = np.full(5, -1000, dtype=np.int32)
+    rgb = composite_block(raw, scl, offsets, keep_classes=[4])
+    single = composite_block(raw[:, 2:3], scl, offsets, keep_classes=[4])
+    assert single.shape == (1, 8, 8)
+    assert np.array_equal(single[0], rgb[2])

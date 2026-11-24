@@ -179,7 +179,7 @@ Design choices:
 
 ## 6. Phase 1: Architecture Bake-off
 
-Started 2026-11-20, after the Phase 0 gate passed (object F1 at IoU 0.5 = 0.666).
+Started 2026-11-20, after the Phase 0 gate passed (object F1 at IoU 0.5 = 0.666). Closed 2026-11-21.
 
 ### Decisions (accepted 2026-11-20)
 
@@ -190,13 +190,37 @@ Started 2026-11-20, after the Phase 0 gate passed (object F1 at IoU 0.5 = 0.666)
 
 ### Tasks
 
-- **Task 15: SegFormer-B0 and B1 adapter.** Done in code: `src/models/adapters.py` (common interface, output at input size) and `src/data/semantic_masks.py` (polygon to mask). Tests: 9 Phase 1 tests pass, including rasterized area within 3% of polygon area. Still to do: shared semantic training loop (BCE plus Dice loss) and a one-epoch demo, pending O4.
-- **Task 16: U-Net++ adapters (ConvNeXt-Tiny, EfficientNetV2-S).** Done in code: same adapter file. Tests: output shape for all four architectures. Still to do: one-epoch demo per variant.
-- **Task 17: Bake-off run (M1 to M6).** Same data, splits, seed, and budget for every model. Record VRAM peak and throughput (chips per second). Output: one CSV and one Markdown table with identical metric columns. Tests: identical metric columns. Demo: comparison table.
+- **Task 15: SegFormer-B0 and B1 adapter.** Done (2026-11-21). `src/models/adapters.py` (common interface, output at input size), `src/data/semantic_masks.py` (polygon to mask), and `src/models/semantic_train.py` (BCE plus Dice loss, AdamW, cosine schedule, AMP, object-F1 early stopping). Tests: rasterized area within 3% of polygon area. One-epoch smoke test passed.
+- **Task 16: U-Net++ adapters (ConvNeXt-Tiny, EfficientNetV2-S).** Done (2026-11-21). Same adapter file and training loop. Tests: output shape for all four architectures. One-epoch smoke test passed for both variants.
+- **Task 17: Bake-off run (M1 to M6).** Done (2026-11-21). Same data, splits, seed, and budget for every model. Results below. Throughput and VRAM come from the controlled benchmark (`scripts/phase1_benchmark.py`, `experiments/phase1_bakeoff/benchmark.md`), not from the bake-off logs.
+
+### Phase 1 results (closed 2026-11-21)
+
+Test split: Baden-Württemberg and Sachsen-Anhalt (2,786 chips). Checkpoint chosen on validation object F1 at IoU 0.5. Hungarian matching unless noted. Object metrics as in Phase 0. One training run per model.
+
+| Model | Val F1@0.5 | Test P@0.5 | Test R@0.5 | Test F1@0.5 | Test F1@0.3 | Test F1 greedy@0.5 | Test pixel IoU | Train img/s | Peak VRAM GB |
+|---|---|---|---|---|---|---|---|---|---|
+| M6 yolo11m_seg | 0.673 | 0.589 | 0.578 | **0.583** | 0.663 | 0.584 | 0.697 | 50.2 | 2.56 |
+| M1 yolo11s_seg | 0.656 | 0.607 | 0.553 | 0.579 | 0.659 | 0.579 | 0.678 | 92.0 | 1.32 |
+| M5 unetpp_efficientnetv2_s | 0.472 | 0.562 | 0.295 | 0.387 | 0.492 | 0.387 | 0.684 | 26.8 | 4.22 |
+| M4 unetpp_convnext_tiny | 0.478 | 0.525 | 0.283 | 0.368 | 0.476 | 0.368 | 0.706 | 22.1 | 3.60 |
+| M3 segformer_b1 | 0.432 | 0.556 | 0.245 | 0.340 | 0.457 | 0.340 | 0.720 | 45.8 | 2.50 |
+| M2 segformer_b0 | 0.413 | 0.547 | 0.232 | 0.326 | 0.439 | 0.326 | 0.661 | 57.1 | 1.74 |
+
+Findings:
+- YOLO models lead on object F1. M6 and M1 are 0.004 apart on test, with one run each. The validation gap (0.017) mostly disappeared on test, so neither model is clearly better.
+- SegFormer and U-Net++ have pixel IoU of 0.66 to 0.72, which is close to or above YOLO. Their object recall is 0.23 to 0.30. The gap comes from the instance step (connected components merge touching installations), not from the masks. Phase 2 should address this before reading semantic models as weak.
+- Throughput: the benchmark times training steps only. The bake-off's semantic-model throughput agrees with it to within 10%. The bake-off's YOLO throughput included Ultralytics validation, so it is not used.
+- Peak VRAM from the bake-off (2.9 to 5.2 GB) included validation and prediction. The benchmark value is the training peak.
+
+Caveats:
+- One training run per model. No confidence intervals, so differences under about 0.01 F1 are not meaningful.
+- Phase 0's checkpoint was also chosen on its validation split, so the Phase 0 score of 0.666 is optimistic. Phase 1's test split is held out.
+- Epochs run and best epoch: M1 41 and 29, M6 41 and 28, M2 26 and 14, M3 38 and 26, M4 20 and 8, M5 21 and 9. Early stopping (patience 12 on object F1) ended each run.
 
 ## 7. Phase 2: Input Modality and Temporal (outline)
 
-- **Task 18: Multispectral input path.** Modified first layer for 10 m bands. Tests: 4-channel tensor passes through. Demo: 4-band run on pilot set.
+- **Task 18: Multispectral input path.** Input: B02, B03, B04, B08 (10 m). Modified first layer for 4 channels. The B08 composite is built in `data/composites_b08/` with the same scenes and cloud threshold as the RGB composites (`composite.bands=[B08]`). Tests: 4-channel tensor passes through. Demo: 4-band run on pilot set.
 - **Task 19: Indices and Sentinel-1 fusion.** NDVI, custom PV index, Sentinel-1 VV and VH. Tests: index formulas on known values. Demo: one run per input set.
 - **Task 20: Temporal composites.** Single-date versus multi-temporal. Tests: date filters. Demo: modality comparison table.
 
@@ -339,3 +363,15 @@ Phase 0 gate: Tasks 1 to 14 done, and object F1 at IoU 0.5 is at least 0.65. Pha
 - Check: finished tiles have 100% valid pixels, except 32TLT (99.3%) and 32TQT (97.7%), where the swath ends.
 - Restart after any failure: run `uv run python -m src.data.composites` with the env vars cleared. Finished tiles are skipped and failed tiles are retried. Log: `data/composites/build_log.csv`.
 - Task 7 chips are still waiting for a finished positive tile to pilot on (31UGQ is finished).
+- Phase 2 prep (2026-11-20). Phase 1 bake-off: M1 to M5 done, M6 yolo11m-seg running (epoch 5, object F1 0.645 on validation).
+  - Pretrained weights for all six models are already in the Hugging Face and timm caches, so Phase 1 needs no more downloads.
+  - Started the B08 (10 m NIR) composite build for the same 69 tiles, with the same scene selection (cloud below 30%) and SCL mask. Output: `data/composites_b08/`, one band, about 180 MB per tile. Command: `uv run python -m src.data.composites composite.bands=[B08] paths.composites=data/composites_b08`, tile_workers 4. Progress: `data/composites_b08/build_log.csv`. Expect about 4 to 5 h for 69 tiles.
+  - `composite.bands` is now used by the code. The default (B04, B03, B02) gives the same output as before. Test added (single band equals the matching RGB band). Tests pass.
+  - Check on tiles 31UFS and 31UGR: same transform and CRS as the RGB composites. NIR median reflectance 0.33 against red 0.04 to 0.05. NIR and red are negatively correlated (-0.2 to -0.3), as expected.
+  - Not started: Sentinel-1 (Task 19). It needs a decision on orbit direction, polarization, date window, and how to resample the UTM-native RTC product to the MGRS grid.
+  - Committed with the Phase 1 close-out: `src/data/composites.py` and `tests/test_composites.py` (band option), `scripts/phase1_benchmark.py`, and this plan.
+- Phase 1 closed (2026-11-21).
+  - M6 (yolo11m-seg) finished at epoch 41 (best epoch 28, validation object F1 0.673). The bake-off and its test scoring finished with all six rows, and no errors in the logs.
+  - Controlled throughput benchmark written to `experiments/phase1_bakeoff/benchmark.md`. It times training steps only, same batch, AMP, accumulation, and workers for every model. Tests: 76 pass, 1 skipped (network). Ruff clean.
+  - Test-split results and findings are in the "Phase 1 results" section above. Object F1@0.5 on test: M6 0.583, M1 0.579, M5 0.387, M4 0.368, M3 0.340, M2 0.326.
+  - Experiments output lives in `experiments/`, which git ignores. The numbers above are the record.

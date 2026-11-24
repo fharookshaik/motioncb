@@ -130,17 +130,18 @@ def composite_block(
     faster than np.nanmedian on large blocks and gives the same result.
 
     Args:
-        raw_rgb: (time, 3, y, x) uint16 digital numbers (red, green, blue).
+        raw_rgb: (time, bands, y, x) uint16 digital numbers. Bands are in the order given
+            by composite.bands (RGB by default, or e.g. only B08 for the NIR composite).
         scl: (time, y, x) SCL class codes.
         offsets: (time,) processing-baseline offset per scene (0 or -1000).
         keep_classes: SCL classes treated as valid.
 
     Returns:
-        (3, y, x) uint16 array of reflectance x 10000. Pixels with no valid observation are 0.
+        (bands, y, x) uint16 array of reflectance x 10000. Pixels with no valid observation are 0.
     """
     valid = valid_mask(scl, raw_rgb, keep_classes)  # (time, y, x)
     count = valid.sum(axis=0)  # (y, x)
-    steps, _, rows, cols = raw_rgb.shape
+    steps, bands, rows, cols = raw_rgb.shape
 
     corrected = raw_rgb.astype(np.float32)
     corrected += offsets.astype(np.float32)[:, None, None, None]
@@ -149,8 +150,8 @@ def composite_block(
 
     lower = np.clip((count - 1) // 2, 0, steps - 1)
     upper = np.clip(count // 2, 0, steps - 1)
-    lower_idx = np.broadcast_to(lower[None, None], (1, 3, rows, cols))
-    upper_idx = np.broadcast_to(upper[None, None], (1, 3, rows, cols))
+    lower_idx = np.broadcast_to(lower[None, None], (1, bands, rows, cols))
+    upper_idx = np.broadcast_to(upper[None, None], (1, bands, rows, cols))
     median = (
         np.take_along_axis(corrected, lower_idx, axis=0)[0]
         + np.take_along_axis(corrected, upper_idx, axis=0)[0]
@@ -162,6 +163,7 @@ def composite_block(
 def write_tile_composite(
     out_path: Path,
     grid: tuple[tuple[float, ...], tuple[int, int], int],
+    n_bands: int = 3,
 ) -> rasterio.io.DatasetWriter:
     """Create an empty tiled, compressed GeoTIFF for a tile composite."""
     transform, (rows, cols), epsg = grid
@@ -169,7 +171,7 @@ def write_tile_composite(
     profile = {
         "driver": "GTiff",
         "dtype": "uint16",
-        "count": 3,
+        "count": n_bands,
         "height": rows,
         "width": cols,
         "crs": f"EPSG:{epsg}",
@@ -185,16 +187,21 @@ def write_tile_composite(
     return rasterio.open(out_path, "w", **profile)
 
 
+RGB_BANDS = ("B04", "B03", "B02")
+
+
 def load_block(
     items: Sequence[pystac.Item],
     grid: tuple[tuple[float, ...], tuple[int, int], int],
     window: Window,
     io_threads: int = 1,
+    bands: Sequence[str] = RGB_BANDS,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Load B04, B03, B02, and SCL for one window of the tile grid.
+    """Load the given bands and SCL for one window of the tile grid.
 
     io_threads sets how many threads odc uses to read COG chunks in parallel. Reading
-    is network-bound, so many threads raise throughput. Returns (raw_rgb, scl, offsets).
+    is network-bound, so many threads raise throughput. Returns (raw_bands, scl, offsets)
+    where raw_bands has shape (time, len(bands), y, x).
     """
     import odc.stac
 
@@ -209,7 +216,7 @@ def load_block(
     ordered = sorted(items, key=lambda item: item.datetime)
     ds = odc.stac.load(
         ordered,
-        bands=["B04", "B03", "B02", "SCL"],
+        bands=[*bands, "SCL"],
         crs=f"EPSG:{epsg}",
         resolution=10,
         x=(x_left, x_right),
@@ -223,14 +230,14 @@ def load_block(
             f"Loaded {ds.sizes['time']} time steps for {len(ordered)} scenes. "
             "Scenes with identical timestamps cannot be matched to offsets."
         )
-    raw_rgb = np.stack([ds[band].values for band in ("B04", "B03", "B02")], axis=1)
-    raw_rgb = np.nan_to_num(raw_rgb, nan=0.0).astype(np.uint16)  # odc uses NaN for no data
+    raw_bands = np.stack([ds[band].values for band in bands], axis=1)
+    raw_bands = np.nan_to_num(raw_bands, nan=0.0).astype(np.uint16)  # odc uses NaN for no data
     scl = np.nan_to_num(ds["SCL"].values, nan=0.0).astype(np.uint8)
     offsets = np.array([reflectance_offset(item) for item in ordered], dtype=np.int32)
     expected = (window.height, window.width)
-    if raw_rgb.shape[-2:] != expected:
-        raise RuntimeError(f"Block shape {raw_rgb.shape[-2:]} does not match window {expected}")
-    return raw_rgb, scl, offsets
+    if raw_bands.shape[-2:] != expected:
+        raise RuntimeError(f"Block shape {raw_bands.shape[-2:]} does not match window {expected}")
+    return raw_bands, scl, offsets
 
 
 def _load_block_with_retry(
@@ -241,6 +248,7 @@ def _load_block_with_retry(
     tile: str,
     max_cloud_pct: float,
     refresh: Callable[[], Sequence[pystac.Item]] | None,
+    bands: Sequence[str] = RGB_BANDS,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, Sequence[pystac.Item]]:
     """Load one block. After a failure, clear the cached signing token, re-fetch scene URLs, and retry.
 
@@ -253,8 +261,10 @@ def _load_block_with_retry(
     attempt = 1
     while True:
         try:
-            raw_rgb, scl, offsets = load_block(scenes, grid, window, io_threads=io_threads)
-            return raw_rgb, scl, offsets, scenes
+            raw_bands, scl, offsets = load_block(
+                scenes, grid, window, io_threads=io_threads, bands=bands
+            )
+            return raw_bands, scl, offsets, scenes
         except Exception:
             if refresh is None or attempt >= LOAD_ATTEMPTS:
                 raise
@@ -274,6 +284,7 @@ def build_tile_composite(
     max_blocks: int | None = None,
     io_threads: int = 1,
     refresh: Callable[[], Sequence[pystac.Item]] | None = None,
+    bands: Sequence[str] = RGB_BANDS,
 ) -> Path:
     """Build the composite GeoTIFF for one tile.
 
@@ -281,6 +292,7 @@ def build_tile_composite(
     interrupted build never leaves a file that looks complete.
 
     Args:
+        bands: Sentinel-2 bands to composite, in output order. RGB by default.
         max_blocks: stop after this many blocks. Used for timing tests only; a partial
             build is not renamed and no final file is produced when this is set.
     """
@@ -295,7 +307,7 @@ def build_tile_composite(
     tmp_path = out_path.with_suffix(".part.tif")
     started = time.time()
     print(f"Tile {tile}: {len(scenes)} scenes, {len(windows)} blocks of up to {block} px")
-    with write_tile_composite(tmp_path, grid) as dst:
+    with write_tile_composite(tmp_path, grid, n_bands=len(bands)) as dst:
         last_signed = time.time()
         for index, window in enumerate(windows, start=1):
             if refresh is not None and time.time() - last_signed > SIGN_REFRESH_SECONDS:
@@ -304,12 +316,12 @@ def build_tile_composite(
                 scenes = scenes_for_tile(refresh(), tile, max_cloud_pct)
                 last_signed = time.time()
             block_started = time.time()
-            raw_rgb, scl, offsets, scenes = _load_block_with_retry(
-                scenes, grid, window, io_threads, tile, max_cloud_pct, refresh
+            raw_bands, scl, offsets, scenes = _load_block_with_retry(
+                scenes, grid, window, io_threads, tile, max_cloud_pct, refresh, bands=bands
             )
             if refresh is not None:
                 last_signed = time.time()
-            composite = composite_block(raw_rgb, scl, offsets, scl_keep)
+            composite = composite_block(raw_bands, scl, offsets, scl_keep)
             dst.write(composite, window=window)
             print(
                 f"  block {index}/{len(windows)} done in {time.time() - block_started:.1f}s"
@@ -363,6 +375,7 @@ def _build_tile_task(
     scl_keep: list[int],
     block: int,
     io_threads: int,
+    bands: list[str] | None = None,
 ) -> tuple[str, str, int, float, str]:
     """Worker: fetch fresh signed scenes for one tile and build its composite.
 
@@ -393,6 +406,7 @@ def _build_tile_task(
             block=block,
             io_threads=io_threads,
             refresh=fetch_scenes,
+            bands=tuple(bands) if bands else RGB_BANDS,
         )
     except Exception as exc:  # noqa: BLE001 - one failed tile must not stop the run
         message = repr(exc)[:300].replace(",", ";").replace("\n", " ")
@@ -448,6 +462,7 @@ def build_all(cfg: DictConfig) -> None:
                 scl_keep,
                 int(comp.block_px),
                 int(comp.io_threads),
+                list(comp.bands),
             ): tile
             for tile in todo
         }
