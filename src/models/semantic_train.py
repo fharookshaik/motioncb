@@ -29,6 +29,7 @@ from omegaconf import DictConfig
 from PIL import Image
 from torch.utils.data import DataLoader, Dataset
 
+from src.data.experiment_data import label_path_for, read_split_list
 from src.data.semantic_masks import mask_from_label_file
 from src.models.adapters import build_model
 from src.models.evaluate import load_gt_polygons, score_dataset
@@ -38,17 +39,23 @@ from src.utils.run import set_seed
 IMAGENET_MEAN = torch.tensor([0.485, 0.456, 0.406]).view(3, 1, 1)
 IMAGENET_STD = torch.tensor([0.229, 0.224, 0.225]).view(3, 1, 1)
 class ChipDataset(Dataset):
-    """RGB chip and binary semantic mask. Augmentation is a random flip and a random 90-degree turn."""
+    """RGB chip and binary semantic mask. Augmentation is a random flip and a random 90-degree turn.
+
+    The chips of a split come from <yolo_root>/<split>.txt when it exists, else from images/<split>.
+    Each label is found from its image path (images/ becomes labels/).
+    """
 
     def __init__(self, yolo_root: Path, split: str, size: int, augment: bool, with_masks: bool = True) -> None:
-        self.images = sorted((yolo_root / "images" / split).glob("*.png"))
-        self.label_dir = yolo_root / "labels" / split
+        self.images = read_split_list(yolo_root, split)
         self.size = size
         self.augment = augment
         self.with_masks = with_masks
 
     def __len__(self) -> int:
         return len(self.images)
+
+    def label_for(self, image: Path) -> Path:
+        return label_path_for(image)
 
     def __getitem__(self, index: int) -> tuple[torch.Tensor, torch.Tensor]:
         path = self.images[index]
@@ -57,7 +64,7 @@ class ChipDataset(Dataset):
             mask = np.zeros((self.size, self.size), dtype=np.uint8)
             x = torch.from_numpy(np.ascontiguousarray(image.transpose(2, 0, 1))).float() / 255.0
             return (x - IMAGENET_MEAN) / IMAGENET_STD, torch.zeros(1, self.size, self.size)
-        mask = mask_from_label_file(self.label_dir / f"{path.stem}.txt", self.size)
+        mask = mask_from_label_file(self.label_for(path), self.size)
         if self.augment:
             turns = np.random.randint(4)
             image = np.rot90(image, turns, axes=(0, 1))
@@ -132,7 +139,7 @@ def evaluate_split(
     for path, prob in zip(dataset.images, probs):
         stem = path.stem
         preds[stem] = probability_to_polygons(prob, threshold, min_pixels)
-        gts[stem] = load_gt_polygons(dataset.label_dir / f"{stem}.txt", size)
+        gts[stem] = load_gt_polygons(dataset.label_for(path), size)
     scores = score_dataset(gts, preds, size, [float(v) for v in cfg.eval.iou_thresholds])
     return scores, gts, preds
 

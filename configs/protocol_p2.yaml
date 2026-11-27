@@ -1,0 +1,28 @@
+# Protocol P2, the fast protocol for Phases 2 to 4 (runbook F3). Inherits every Phase 0 setting and changes only
+# the budget, the checkpoint selection, and the paths that each experiment writes.
+# Run with: uv run python scripts/run_experiment.py <exp_id> [key=value ...]
+
+defaults:
+  - phase0_baseline
+  - _self_
+
+exp_id: p2_dev
+seed: 42
+model: yolo11s_seg          # key of src/models/experiment.py MODEL_SPECS
+recipe: RGB                 # recorded in result.json; the NRG and RGBN recipes change the source images
+split_name: phase2          # phase2, or block_f0..block_f4 (see src/data/experiment_data.py)
+
+paths:
+  yolo: data/exp_ds/${exp_id}     # per-experiment dataset folder, built by run_experiment.py
+  source: data/yolo_p1           # Phase 1 PNGs and labels (read only; hard links are made from here)
+  chips: data/chips              # master chip index (read only)
+  composites: data/composites    # RGB composites, for tile grids (read only)
+  splits: data/splits            # per-experiment split tables
+
+train:
+  epochs: 40                     # F3
+
+eval:
+  early_stop_patience: 8         # F3
+  val_subset_size: 2500          # F3: the checkpoint is chosen on this validation subset
+  val_subset_seed: 42

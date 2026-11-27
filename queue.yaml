@@ -1,0 +1,10 @@
+# Job queue read by scripts/run_queue.py before every job. Append jobs at the end.
+# Fields:
+#   exp_id      experiment name (also the folder under experiments/). Use <phase>_<name>_s<seed>.
+#   overrides   Hydra overrides for configs/protocol_p2.yaml, e.g. ["seed=43", "split_name=block_f0"].
+#   tier        MUST, SHOULD, COULD, or SMOKE.
+#   depends_on  exp_ids that must be DONE before this job starts.
+jobs:
+  - exp_id: p2_rgb_s42
+    overrides: []
+    tier: MUST
