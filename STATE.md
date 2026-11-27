@@ -11,7 +11,7 @@ Backup: C:\Users\shaik53\motioncb_backup (1,335 MB; MANIFEST.txt; SHA-256 of 6 P
 - [x] T0.3 Data integrity: done 2026-11-27. B08 checks pass (17,826 stems, 0 header problems, 0 all-zero). B08 stretch changed 0.50 -> 0.55 (p99 0.5309 rounded). exp_assignments passes (a)(b)(c), kept.
 - [x] T0.4 Experiment machinery: done 2026-11-27. run_experiment.py, run_queue.py, make_tables.py, split tables and dataset folders, val subset (2,500, seed 42), timing smoke run (p2_smoke, deleted after measuring).
 - [ ] T0.5 Canary p2_rgb_s42 (gate G0: test F1@0.5 in [0.53, 0.63], 2,786 test chips)
-- [ ] T1.1 Oracle instance diagnostic (instance_oracle.md)
+- [x] T1.1 Oracle instance diagnostic: done 2026-11-27. Perfect GT-union masks through the Phase 1 instance step: test F1@0.5 0.593 (recall 0.448), val F1@0.5 0.718 (recall 0.585). Report: experiments/phase1_bakeoff/instance_oracle.md.
 - [ ] T1.2 Better instance extraction on val (instance_addendum.md)
 - [ ] T1.3 Decision: semantic_competitive flag
 - [ ] T2.1 RGB baseline seeds 42/43/44 and noise band (phase2.md)
@@ -56,6 +56,8 @@ Backup: C:\Users\shaik53\motioncb_backup (1,335 MB; MANIFEST.txt; SHA-256 of 6 P
 - 2026-11-27: Timing (smoke, YOLO11s, 2 epochs): train 4.11 min total (about 2.1 min per epoch), Ultralytics validation 0.94 min, callback scoring 1.66 min. Validation share 38.7 % over both epochs (32 % in the second epoch). Rule threshold 40 %, so val=False was NOT tested or used.
 - 2026-11-27: Projection (30 epochs, about 3.4 min per epoch including validation): 24 runs across all tiers = about 41 GPU hours. MUST-only 16 runs = about 27 hours. Under the 6-day cap (144 h). No cut needed.
 - 2026-11-27: Ultralytics epoch_time includes its own validation, so resources.csv train_seconds subtracts ultra_val_seconds (timed with on_val_start/on_val_end).
+
+- 2026-11-27: T1.1 oracle ceiling for connected components on test: F1@0.5 0.593. YOLO11s after 2 epochs reached 0.530 test, so the instance step, not the masks, limits test F1.
 
 ## Handoff (last 5 lines, rewritten at the end of every session: what is running, what is next, what to check)
 - Queue running detached (scripts/run_queue.py). Job p2_rgb_s42 (T0.5 canary) is queued. Status in data/queue_status.md, logs in data/logs/.
