@@ -65,6 +65,20 @@ Credits and licences:
 
 Code licence: AGPL-3.0, because Ultralytics is AGPL-3.0 (decision D12).
 
+## Derived data
+
+- `data/chips/chips_index.parquet`: one row per chip, 18,251 rows, of which 17,826 are kept (`keep == True`).
+  `keep == False` marks a train chip whose window overlaps a validation or test window.
+- `data/chips_b08/<tile>/<chip_id>.tif`: near-infrared (B08) chips for the 17,826 kept chips. Single band, uint8,
+  512 x 512, same grid as the RGB chip. Regenerate with:
+  `uv run python -m src.data.chips_b08 build --out data/chips_b08 --stretch 0.55`.
+  The stretch is the 99th percentile of B08 reflectance over 500 sampled chips (0.531), rounded to 0.05.
+  An earlier set used 0.50. The replaced set is kept only in the local backup.
+- `data/processed/exp_assignments.csv`: `fold` and `half` for each kept chip.
+  - `fold`: the `block_fold` of the nearest positive polygon anchor. A positive chip takes its own polygon.
+  - `half`: N if the chip latitude is above the median chip latitude (50.4535), otherwise S.
+  - Checked by `scripts/check_exp_assignments.py`. Numbers are in `experiments/summary/data_checks.md`.
+
 ## Pipeline
 
 The end-to-end entry point runs each stage in order and skips a stage whose output exists:
@@ -101,6 +115,6 @@ Training runs on the GPU in the background. Redirect its output to a log file.
 | Issue | Status | Fix or workaround |
 |---|---|---|
 | Earlier runs rewrote master files in place: `data/processed/gmpv_splits.parquet` (via `splits.run`), `data/chips/chips_index.parquet` and `chip_labels.parquet` (via `chips.resplit_tiles`), and `data/yolo_p1/`. | Phase 1 files are preserved in the backup (`C:\Users\shaik53\motioncb_backup`, manifest checked). | Experiments use their own split tables and dataset folders. Do not call `splits.run` or `resplit_tiles` again. |
-| The generators for `data/chips_b08/` and `data/processed/exp_assignments.csv` are missing from the repo. | Open. Planned in task T0.3. | `src/data/chips_b08.py` and `src/data/assignments.py`, verified against the existing files. |
+| The generators for `data/chips_b08/` and `data/processed/exp_assignments.csv` were missing from the repo. | Fixed in T0.3. | `src/data/chips_b08.py` regenerates the B08 chips. `exp_assignments.csv` passed its checks and is kept (`scripts/check_exp_assignments.py`). |
 | Phase 0 checkpoint is chosen on the validation split it is reported on. | Known. | Phase 2 onward chooses checkpoints on validation and reports on test. |
 | Running `configs/phase1_bakeoff.yaml` with the split or chip stages rewrites the split table and the chip index split columns. | Known (noted in the config header). | Run only the train and eval stages of that config, or use the Phase 2 onward per-experiment split tables. |

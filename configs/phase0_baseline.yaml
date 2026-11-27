@@ -48,6 +48,7 @@ chips:
   jitter_px: 128          # random offset applied when centering a chip on a positive
   negatives_per_positive: 1.0
   stretch_max_reflectance: 0.20  # fixed uint8 stretch: 0.20 reflectance maps to 255 (~99th percentile)
+  stretch_max_reflectance_b08: 0.55  # B08 stretch: 99th percentile of 500 sampled chips (0.531) rounded to 0.05. Old data/chips_b08 used 0.50.
   min_free_gb: 20         # the chip build stops before a tile when free disk space on the chips drive is below this
 
 export:
