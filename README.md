@@ -95,3 +95,12 @@ Training runs on the GPU in the background. Redirect its output to a log file.
 - Epoch 44 of `phase0_yolov11s` is a duplicate of epoch 43 on every metric. It was logged by the final
   evaluation after early stopping. It does not affect the selected checkpoint (epoch 41).
 - Validation is 88% Bayern, so the result describes that region most.
+
+## Known issues and fixes
+
+| Issue | Status | Fix or workaround |
+|---|---|---|
+| Earlier runs rewrote master files in place: `data/processed/gmpv_splits.parquet` (via `splits.run`), `data/chips/chips_index.parquet` and `chip_labels.parquet` (via `chips.resplit_tiles`), and `data/yolo_p1/`. | Phase 1 files are preserved in the backup (`C:\Users\shaik53\motioncb_backup`, manifest checked). | Experiments use their own split tables and dataset folders. Do not call `splits.run` or `resplit_tiles` again. |
+| The generators for `data/chips_b08/` and `data/processed/exp_assignments.csv` are missing from the repo. | Open. Planned in task T0.3. | `src/data/chips_b08.py` and `src/data/assignments.py`, verified against the existing files. |
+| Phase 0 checkpoint is chosen on the validation split it is reported on. | Known. | Phase 2 onward chooses checkpoints on validation and reports on test. |
+| Running `configs/phase1_bakeoff.yaml` with the split or chip stages rewrites the split table and the chip index split columns. | Known (noted in the config header). | Run only the train and eval stages of that config, or use the Phase 2 onward per-experiment split tables. |

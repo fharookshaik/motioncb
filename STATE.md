@@ -1,4 +1,4 @@
-﻿# STATE (agent progress ledger; update after every task)
+# STATE (agent progress ledger; update after every task)
 Started: 2026-11-27 22:44   Hard cap: 2026-12-03 22:44   Protocol: P2   Recipe: RGB (until T2.5)
 
 ## Machine
@@ -7,7 +7,7 @@ Backup: C:\Users\shaik53\motioncb_backup (1,335 MB; MANIFEST.txt; SHA-256 of 6 P
 
 ## Tasks
 - [x] T0.1 Backup and baseline snapshot: done 2026-11-27. Backup 1,335 MB, six Phase 1 checkpoint hashes match originals.
-- [ ] T0.2 Housekeeping (logs, comparison.md encoding, README known issues, .gitignore, clean git status)
+- [x] T0.2 Housekeeping: done 2026-11-27. Encoding checked, not regenerated (files already valid UTF-8, split_summary matches master 24/24 rows, comparison.md matches csv). Build logs moved. Known issues added to README.
 - [ ] T0.3 Data integrity: check_chips_b08 + src/data/chips_b08.py, verify exp_assignments.csv
 - [ ] T0.4 Experiment machinery (run_experiment, queue, make_tables, val subset) and timing smoke run
 - [ ] T0.5 Canary p2_rgb_s42 (gate G0: test F1@0.5 in [0.53, 0.63], 2,786 test chips)
@@ -41,6 +41,7 @@ Backup: C:\Users\shaik53\motioncb_backup (1,335 MB; MANIFEST.txt; SHA-256 of 6 P
 ## Decision log (one line each: date, decision, rule used, numbers)
 - 2026-11-27: Backup placed on C:\Users\shaik53\motioncb_backup, outside the repo (C: is the only drive). Rule: T0.1 says largest drive, outside repo.
 - 2026-11-27: AGENT_RUNBOOK.md is committed with STATE.md (it is the project's agent doc in repo root).
+- 2026-11-27: T0.2 encoding check. Umlauts are stored correctly (UTF-8 C3 BC). The replacement character seen in console output is a display artefact. Rule: runbook says verify, so no master or report rewrite was needed.
 
 ## Handoff (last 5 lines, rewritten at the end of every session: what is running, what is next, what to check)
-- Nothing running. T0.1 complete. Next: T0.2 (housekeeping).
+- Nothing running. T0.1 and T0.2 complete. Next: T0.3 (B08 chips check and generator, exp_assignments check).
