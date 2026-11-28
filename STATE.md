@@ -12,8 +12,8 @@ Backup: C:\Users\shaik53\motioncb_backup (1,335 MB; MANIFEST.txt; SHA-256 of 6 P
 - [x] T0.4 Experiment machinery: done 2026-11-27. run_experiment.py, run_queue.py, make_tables.py, split tables and dataset folders, val subset (2,500, seed 42), timing smoke run (p2_smoke, deleted after measuring).
 - [ ] T0.5 Canary p2_rgb_s42 (gate G0: test F1@0.5 in [0.53, 0.63], 2,786 test chips)
 - [x] T1.1 Oracle instance diagnostic: done 2026-11-27. Perfect GT-union masks through the Phase 1 instance step: test F1@0.5 0.593 (recall 0.448), val F1@0.5 0.718 (recall 0.585). Report: experiments/phase1_bakeoff/instance_oracle.md.
-- [ ] T1.2 Better instance extraction on val (instance_addendum.md)
-- [ ] T1.3 Decision: semantic_competitive flag
+- [x] T1.2 Instance extraction on val: done 2026-11-27. Threshold 0.3 to 0.7 and watershed (distance 5, 8, 12; h 0.3, 0.5) for M2 to M5. Chosen on val: thr0.7 for all four (edge of grid). Watershed never beat the best threshold on val. Test F1@0.5 chosen: M2 0.333, M3 0.349, M4 0.374, M5 0.390 (Phase 1 baseline 0.326, 0.340, 0.368, 0.387). Report: experiments/phase1_bakeoff/instance_addendum.md.
+- [x] T1.3 Decision: semantic_competitive: false. Best semantic model M5 test F1@0.5 0.390 is below YOLO11s 0.579 minus 0.03 (0.549). T2.4 is skipped. Semantic models: pixel-good (pixel IoU about 0.6 to 0.7), instance-limited.
 - [ ] T2.1 RGB baseline seeds 42/43/44 and noise band (phase2.md)
 - [ ] T2.2 NRG variant p2_nrg_s42 (nrg_check.png)
 - [ ] T2.3 RGB+NIR 4-channel YOLO (SHOULD, gate G-4CH, time-box 3 h)
@@ -57,10 +57,14 @@ Backup: C:\Users\shaik53\motioncb_backup (1,335 MB; MANIFEST.txt; SHA-256 of 6 P
 - 2026-11-27: Projection (30 epochs, about 3.4 min per epoch including validation): 24 runs across all tiers = about 41 GPU hours. MUST-only 16 runs = about 27 hours. Under the 6-day cap (144 h). No cut needed.
 - 2026-11-27: Ultralytics epoch_time includes its own validation, so resources.csv train_seconds subtracts ultra_val_seconds (timed with on_val_start/on_val_end).
 
-- 2026-11-27: T1.1 oracle ceiling for connected components on test: F1@0.5 0.593. YOLO11s after 2 epochs reached 0.530 test, so the instance step, not the masks, limits test F1.
+- 2026-11-27: T1.1 oracle ceiling for connected components on test: F1@0.5 0.593 (recall 0.448). Perfect masks still give this ceiling, so the instance step limits the result.
+
+- 2026-11-27: T1.2 threshold 0.7 was picked at the top of the grid for M2 to M4. A higher threshold was not tested because the runbook fixes the grid. Note this in the report.
+- 2026-11-27: Recomputed Phase 1 baseline (threshold 0.5) matches comparison.csv within 0.0002 (float16 cache). Probability cache deleted after the stage (19.9 GB).
 
 ## Handoff (last 5 lines, rewritten at the end of every session: what is running, what is next, what to check)
-- Queue running detached (scripts/run_queue.py). Job p2_rgb_s42 (T0.5 canary) is queued. Status in data/queue_status.md, logs in data/logs/.
-- Next: check G0 (test F1@0.5 in [0.53, 0.63] and 2,786 test chips). If it fails, run p1x_rgb_s42 under F4 (80 epochs, patience 12, full val) as the fallback.
-- Next after G0 passes: T1.1 and T1.2 on CPU (instance oracle) while the GPU runs T2.1 seeds 43 and 44 and T2.2 NRG.
-- Remove queue.stop before restarting the queue. Restart: Start-Process uv -ArgumentList 'run','python','scripts/run_queue.py' (detached, logs in data/queue.log).
+- Running: queue job p2_rgb_s42 (T0.5 canary), started 2026-11-27 23:28, about epoch 31 of up to 40. Status in data/queue_status.md. Logs in data/logs/p2_rgb_s42.log.
+- Done since last handoff: T1.1 oracle, T1.2 sweep, T1.3 decision (semantic_competitive false, so T2.4 is skipped).
+- Next: when the canary finishes, check G0 (test F1@0.5 in [0.53, 0.63], 2,786 test chips). Pass: T2.1 (queue p2_rgb_s43, p2_rgb_s44). Fail: fallback F4 (p1x_rgb_s42, 80 epochs, patience 12, full val).
+- Next after G0: T2.2 NRG (needs data/images_nrg built from the verified B08 and RGB chips).
+- Restart note: run_queue.py now writes 'running' status; the queue process that runs the canary still has the old status code.

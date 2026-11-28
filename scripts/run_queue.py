@@ -140,7 +140,7 @@ def run_experiment_job(job: dict[str, Any]) -> int:
 
 
 def write_status(jobs: list[dict[str, Any]], state: dict[str, dict[str, Any]],
-                 is_done: Callable[[str], bool], note: str) -> None:
+                 is_done: Callable[[str], bool], note: str, running: str | None = None) -> None:
     lines = [
         "# Queue status",
         "",
@@ -151,7 +151,7 @@ def write_status(jobs: list[dict[str, Any]], state: dict[str, dict[str, Any]],
     ]
     for job in jobs:
         entry = state.get(job["exp_id"], {})
-        status = status_of(job, state, is_done)
+        status = "running" if job["exp_id"] == running else status_of(job, state, is_done)
         lines.append(f"| {job['exp_id']} | {job['tier']} | {status} | {entry.get('attempts', 0)} | "
                      f"{entry.get('updated', '')} |")
     STATUS_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -188,7 +188,7 @@ def main() -> int:
 
         exp_id = job["exp_id"]
         print(f"{now()} start {exp_id} ({job['tier']})", flush=True)
-        write_status(jobs, state, is_done_file, f"Running {exp_id}.")
+        write_status(jobs, state, is_done_file, f"Running {exp_id}.", running=exp_id)
         ok, used = run_attempts(job, run_experiment_job, is_done_file)
         entry = state.get(exp_id, {})
         state[exp_id] = {
