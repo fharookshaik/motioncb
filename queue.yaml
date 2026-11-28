@@ -8,3 +8,12 @@ jobs:
   - exp_id: p2_rgb_s42
     overrides: []
     tier: MUST
+  - exp_id: p2_rgb_s43
+    overrides: ["seed=43"]
+    tier: MUST
+  - exp_id: p2_rgb_s44
+    overrides: ["seed=44"]
+    tier: MUST
+  - exp_id: p2_nrg_s42
+    overrides: ["recipe=NRG", "paths.source=data/yolo_nrg"]
+    tier: MUST
