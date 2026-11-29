@@ -28,7 +28,7 @@ RAM: 31.6 GB (about 9.5 GB free during the national run, which peaks near 5 GB p
 - [~] E6 North/South transfer: split tables n2s and s2n built (train N: 6,366 train, 2,377 val, 8,913 test; s2n: 6,318 / 2,430 / 8,913). p4_n2s and p4_s2n queued.
 - [~] E7 Leave-one-region-group-out (SHOULD): split tables built for north, east, west, south. p4_logo_* queued. Negative chips take the state from index bundesland (positives from their polygon).
 - [~] N1 National inference code and gate G-NAT: code and 7 unit tests done. Gate passed on the area-matched count (96 detections of at least 0.25 ha against 94 GT, 1.02). The raw count (3.24) is reported too. Decision logged.
-- [~] N2 National run on 69 tiles: RUNNING (started about 11:00, output experiments/national/tiles/, merged detections.parquet). Analysis (matching, per-Bundesland, size bins, FP per km2, overlays, national.md) not written.
+- [~] N2 National run on 69 tiles: PAUSED at 11:16 (9 tiles done before the first pause; resumes per tile). It pushed total GPU memory to 7.7 GB next to the block-fold training, above the 7 GB limit. Resume only when the queue is idle or the total stays under 7 GB: `uv run python scripts/predict_national.py --run`. Then the analysis (matching, per-Bundesland, size bins, FP per km2, overlays, national.md) is not written.
 - [~] R1 Inference speed benchmark: scripts/benchmark_inference.py written. Not run: it needs an idle GPU (refuses to call a run valid otherwise). Run after the queue.
 - [~] R2 ONNX export and parity: scripts/export_onnx.py written. Not run: needs `uv add onnx onnxruntime` first.
 - [ ] R3 Final report (FINAL_REPORT.md; docs/RESULTS.md has corrections, data notes, Phase 2 and the N1 gate so far).
@@ -88,9 +88,10 @@ Queue order: block_f0 started before the Stage 3 jobs, because the Stage 3 code 
 - 2026-11-29: Block folds are uneven (2,377 to 6,252 chips per fold). The fold-level mean is reported with that caveat.
 - 2026-11-29: Stretch (0.20) and channel order for national inference match the chips exactly (chip PNG against composite window).
 - 2026-11-29: R1 and R2 need an idle GPU and onnx packages. Not run yet.
+- 2026-11-29 11:16: National run paused. Total GPU memory was 7.7 GB next to block_f0 (limit 7 GB, card 8 GB). It resumes per tile. The stop command matched too broadly and also ended the shell that issued it. The queue runner and block_f0 training were checked afterwards and kept running.
 
 ## Handoff (rewritten at the end of every session)
-- Running now: queue runner (started 2026-11-29 10:34, detached, data/queue.log) on p4_block_f0, epoch 7 of 40 at 11:13. National run (N2 inference, scripts/predict_national.py --run) on all 69 tiles, started 11:09, 9 tiles done at 11:14 (about 0.5 min per tile). Output: experiments/national/, log data/national_run.log.
+- Running now: queue runner (started 2026-11-29 10:34, detached, data/queue.log) on p4_block_f0, epoch 7 of 40 at 11:13. The national run (N2) is paused: it was stopped at 11:16 to keep GPU memory under 7 GB. It resumes per tile. Its output is in experiments/national/tiles/ (9 tiles done); the log is data/national_run.log.
 - Queue: 16 pending jobs after block_f0 (p3 E1, E2, E3; p4 blocks f1 to f4, E6, E7; minarea1.0; lc10). Projected GPU time about 30 h. Projected finish about 2026-11-30 18:30 if no job fails (block_f0 about 12:50 today).
 - Next: (1) when the national run finishes, check data/national_run.log and experiments/national/tile_stats.csv, then write the N2 analysis (scripts/analyse_national.py): matching at IoU 0.3 and 0.5, per Bundesland (test states BW, ST marked), size bins, FP per 1000 km2 at conf 0.25/0.35/0.5/0.65 (count only detections of at least 0.25 ha), overlays. (2) Write experiments/summary/phase2.md. (3) E4 counts (CPU). (4) E3 learning_curve.png and E1 filtered-GT report once the jobs finish. (5) Check each finished job's variant.json and result.json.
 - Check: queue.stop must not exist; the runner must stay alive (nvidia-smi and data/queue_status.md). Failed jobs are listed in data/queue_status.md; delete a failed entry from data/queue_state.json to retry.
