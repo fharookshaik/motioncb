@@ -292,9 +292,9 @@ def write_examples(dets: gpd.GeoDataFrame, gt: gpd.GeoDataFrame, lines: list[str
         neighbours = [d for d in dets.geometry.values if d.distance(row.geometry) < 300]
         if _overlay(point, [row.geometry], neighbours, OUT / "overlays" / f"fn_{k:02d}.png"):
             written_fn += 1
-    lines += ["", f"Overlays written: {written_fp} false positives (fp_*.png), {written_fn} false negatives (fn_*.png). "
-              "Green = ground truth, red = detection. Caveat: rooftop PV and some real ground-mounted parks are not "
-              "in the ground truth, so precision is a lower bound."]
+    lines += ["", (f"Overlays written: {written_fp} false positives (fp_*.png), {written_fn} false negatives (fn_*.png). "
+                   "Green = ground truth, red = detection. Caveat: rooftop PV and some real ground-mounted parks are not "
+                   "in the ground truth, so precision is a lower bound.")]
 
 
 if __name__ == "__main__":
