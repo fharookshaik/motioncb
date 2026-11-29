@@ -1,0 +1,26 @@
+recipe: RGB
+channels: 3
+images_dir: data/yolo_p1
+rule: F6
+selection_split: full validation (F1 at IoU 0.5)
+decided_utc: '2026-11-29T09:34:17+00:00'
+reason: No candidate beats the RGB mean by more than the noise band on validation.
+  RGB is the default.
+noise_band: 0.015
+baseline:
+  recipe: RGB
+  runs:
+  - p2_rgb_s42
+  - p2_rgb_s43
+  - p2_rgb_s44
+  val_f1_mean: 0.656134
+  val_f1_sample_std: 0.004018
+  test_f1_mean_reported_only: 0.570918
+candidates:
+- recipe: NRG
+  runs:
+  - p2_nrg_s42
+  val_f1_mean: 0.629885
+  delta_vs_rgb_val: -0.026249
+  better_than_rgb: false
+  test_f1_mean_reported_only: 0.579616

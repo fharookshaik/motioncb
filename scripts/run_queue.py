@@ -40,6 +40,7 @@ STOP_FILE = REPO_ROOT / "queue.stop"
 LOG_DIR = REPO_ROOT / "data" / "logs"
 POLL_SECONDS = 300
 MAX_ATTEMPTS = 2
+JOB_TYPES = ("experiment", "hook")
 ES_CONTINUOUS = 0x80000000
 ES_SYSTEM_REQUIRED = 0x00000001
 
@@ -56,10 +57,15 @@ def load_queue(path: Path = QUEUE_FILE) -> list[dict[str, Any]]:
     jobs = []
     for raw in data.get("jobs") or []:
         exp_id = str(raw["exp_id"])
+        job_type = str(raw.get("type", "experiment"))
+        if job_type not in JOB_TYPES:
+            raise ValueError(f"job {exp_id}: unknown type {job_type!r}; choose from {JOB_TYPES}")
         jobs.append(
             {
                 "exp_id": exp_id,
+                "type": job_type,
                 "overrides": [str(o) for o in (raw.get("overrides") or [])],
+                "command": [str(c) for c in (raw.get("command") or [])],
                 "tier": str(raw.get("tier", "")),
                 "depends_on": [str(d) for d in (raw.get("depends_on") or [])],
             }
@@ -126,6 +132,34 @@ def run_attempts(job: dict[str, Any], runner: Callable[[dict[str, Any]], int], i
     return False, used
 
 
+def run_hook_job(job: dict[str, Any]) -> int:
+    """Run a hook job: a plain script (for example scripts/decide_recipe.py) with its own log.
+
+    The hook is done when its command exits 0. The runner then writes experiments/<exp_id>/DONE, so the same
+    done check works for hooks and experiments.
+    """
+    if not job["command"]:
+        raise ValueError(f"hook job {job['exp_id']} has no command")
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    log = LOG_DIR / f"{job['exp_id']}.log"
+    command = ["uv", "run", "python", *job["command"]]
+    with log.open("a", encoding="utf-8") as fh:
+        fh.write(f"\n=== {now()} hook start: {' '.join(command)}\n")
+        fh.flush()
+        completed = subprocess.run(command, cwd=REPO_ROOT, stdout=fh, stderr=subprocess.STDOUT, check=False)
+        fh.write(f"=== {now()} hook exit code {completed.returncode}\n")
+    if completed.returncode == 0:
+        done_dir = REPO_ROOT / "experiments" / job["exp_id"]
+        done_dir.mkdir(parents=True, exist_ok=True)
+        (done_dir / "DONE").write_text(f"hook finished {now()}\n", encoding="utf-8")
+    return completed.returncode
+
+
+def runner_for(job: dict[str, Any]) -> Callable[[dict[str, Any]], int]:
+    """Hook jobs run their command. Experiment jobs run scripts/run_experiment.py."""
+    return run_hook_job if job.get("type", "experiment") == "hook" else run_experiment_job
+
+
 def run_experiment_job(job: dict[str, Any]) -> int:
     """Run one job in its own process, so a crash or GPU error cannot stop the queue."""
     LOG_DIR.mkdir(parents=True, exist_ok=True)
@@ -189,7 +223,7 @@ def main() -> int:
         exp_id = job["exp_id"]
         print(f"{now()} start {exp_id} ({job['tier']})", flush=True)
         write_status(jobs, state, is_done_file, f"Running {exp_id}.", running=exp_id)
-        ok, used = run_attempts(job, run_experiment_job, is_done_file)
+        ok, used = run_attempts(job, runner_for(job), is_done_file)
         entry = state.get(exp_id, {})
         state[exp_id] = {
             "status": "done" if ok else "failed",

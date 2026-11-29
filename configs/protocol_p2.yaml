@@ -26,3 +26,11 @@ eval:
   early_stop_patience: 8         # F3
   val_subset_size: 2500          # F3: the checkpoint is chosen on this validation subset
   val_subset_seed: 42
+
+smoke:
+  chips: null                    # smoke tests only (1-epoch checks, not queued): keep this many chips per list. null for real runs.
+
+variant:                         # Phase 3 training-label variants (src/data/label_variants.py). Evaluation is never changed.
+  min_area_ha: null              # E1: drop training and validation-subset polygons below this full-polygon area (ha)
+  points: false                  # E2: each training polygon becomes one circle at its representative point
+  learning_fraction: 1.0         # E3: keep this fraction of training positive and negative chips (seed 42)

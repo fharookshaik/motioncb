@@ -21,6 +21,7 @@ import csv
 import json
 import os
 import re
+import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -39,6 +40,13 @@ from src.data.experiment_data import (
     master_index,
     read_grids,
 )
+from src.data.label_variants import (
+    VARIANT_FILE,
+    apply_variant,
+    load_label_source,
+    variant_from_cfg,
+)
+from src.data.recipes import read_recipe_file, recipe_info
 from src.models.experiment import model_spec, score_split, summarise
 from src.utils.run import git_commit, prepare_run, set_seed
 
@@ -56,27 +64,62 @@ def compose_config(exp_id: str, overrides: list[str]) -> DictConfig:
         return compose(config_name="protocol_p2", overrides=[f"exp_id={exp_id}", *overrides])
 
 
+def resolve_recipe(cfg: DictConfig) -> DictConfig:
+    """recipe=auto: take the recipe from configs/recipe.yaml and point paths.source at its images.
+
+    The recipe's images are built first when they are missing (NRG has a builder; RGB images are the Phase 1 PNGs).
+    """
+    if str(cfg.recipe) != "auto":
+        return cfg
+    decision = read_recipe_file()
+    info = recipe_info(str(decision["recipe"]))
+    images_root = REPO_ROOT / info["images_dir"]
+    if not (images_root / "images" / "test").exists():
+        builder = info["builder"]
+        if builder is None:
+            raise FileNotFoundError(f"images for recipe {info['recipe']} are missing at {images_root} and have no builder")
+        print(f"building {info['recipe']} images with {builder}", flush=True)
+        subprocess.run([sys.executable, str(REPO_ROOT / builder)], cwd=REPO_ROOT, check=True)
+    cfg.recipe = info["recipe"]
+    cfg.paths.source = info["images_dir"]
+    print(f"recipe auto -> {info['recipe']} ({info['channels']} channels, {info['images_dir']})", flush=True)
+    return cfg
+
+
 def ensure_dataset(cfg: DictConfig, yolo_root: Path) -> None:
-    """Build the split table and dataset folder for cfg.split_name when the dataset is missing."""
-    if (yolo_root / "dataset.yaml").exists():
+    """Build the dataset folder for cfg.split_name, then apply the label variant (cfg.variant) when there is one.
+
+    The variant is applied after the standard lists exist. variant.json is written last, so a dataset that
+    stopped part way is finished on the next start.
+    """
+    variant = variant_from_cfg(cfg.variant)
+    dataset_ready = (yolo_root / "dataset.yaml").exists()
+    if dataset_ready and (variant.is_standard or (yolo_root / VARIANT_FILE).exists()):
         return
     index = master_index(REPO_ROOT / str(cfg.paths.chips))
-    assignments = pd.read_csv(ASSIGNMENTS)
-    grids = read_grids(index, REPO_ROOT / str(cfg.paths.composites))
-    table = load_or_make_split_table(
-        str(cfg.split_name), REPO_ROOT / str(cfg.paths.splits), index, assignments, grids
-    )
-    subset_out = REPO_ROOT / "data" / "splits" / "val_subset_2500.txt" if cfg.split_name == "phase2" else None
-    counts = build_exp_dataset(
-        yolo_root,
-        table,
-        index,
-        REPO_ROOT / str(cfg.paths.source),
-        int(cfg.eval.val_subset_size),
-        int(cfg.eval.val_subset_seed),
-        subset_out=subset_out,
-    )
-    print(f"dataset {yolo_root}: {counts}", flush=True)
+    if not dataset_ready:
+        assignments = pd.read_csv(ASSIGNMENTS)
+        grids = read_grids(index, REPO_ROOT / str(cfg.paths.composites))
+        table = load_or_make_split_table(
+            str(cfg.split_name), REPO_ROOT / str(cfg.paths.splits), index, assignments, grids
+        )
+        subset_out = REPO_ROOT / "data" / "splits" / "val_subset_2500.txt" if cfg.split_name == "phase2" else None
+        counts = build_exp_dataset(
+            yolo_root,
+            table,
+            index,
+            REPO_ROOT / str(cfg.paths.source),
+            int(cfg.eval.val_subset_size),
+            int(cfg.eval.val_subset_seed),
+            subset_out=subset_out,
+            limit=cfg.smoke.chips,
+        )
+        print(f"dataset {yolo_root}: {counts}", flush=True)
+    if not variant.is_standard:
+        source = load_label_source(REPO_ROOT / str(cfg.paths.chips), REPO_ROOT / "data" / "processed", int(cfg.chips.size_px))
+        report = apply_variant(yolo_root, variant, index, source)
+        print(f"variant {variant.describe()}: train {report['train_chips']} chips, "
+              f"{report['train_polygons']} label lines, val {report['val_chips']} chips", flush=True)
 
 
 def train_model(cfg: DictConfig, spec: dict[str, str], run_dir: Path, yolo_root: Path) -> None:
@@ -147,6 +190,9 @@ def finish(cfg: DictConfig, spec: dict[str, str], run_dir: Path, yolo_root: Path
         "model": str(cfg.model),
         "recipe": str(cfg.recipe),
         "split": str(cfg.split_name),
+        "variant": variant_from_cfg(cfg.variant).describe(),
+        "variant_report": json.loads((yolo_root / VARIANT_FILE).read_text(encoding="utf-8"))
+        if (yolo_root / VARIANT_FILE).exists() else None,
         "epochs_configured": int(cfg.train.epochs),
         "epochs_run": epochs_run,
         "best_epoch": best_epoch,
@@ -170,7 +216,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     exp_id, overrides = args[0], args[1:]
     os.chdir(REPO_ROOT)
-    cfg = compose_config(exp_id, overrides)
+    cfg = resolve_recipe(compose_config(exp_id, overrides))
 
     run_dir = REPO_ROOT / "experiments" / exp_id
     if (run_dir / "DONE").exists():

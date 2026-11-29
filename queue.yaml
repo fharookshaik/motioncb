@@ -1,9 +1,13 @@
 # Job queue read by scripts/run_queue.py before every job. Append jobs at the end.
 # Fields:
 #   exp_id      experiment name (also the folder under experiments/). Use <phase>_<name>_s<seed>.
+#   type        experiment (default: scripts/run_experiment.py) or hook (runs `command`, see run_hook_job).
 #   overrides   Hydra overrides for configs/protocol_p2.yaml, e.g. ["seed=43", "split_name=block_f0"].
+#   command     hook jobs only: script and arguments, run as `uv run python <command>`.
 #   tier        MUST, SHOULD, COULD, or SMOKE.
 #   depends_on  exp_ids that must be DONE before this job starts.
+#
+# Jobs that use the Phase 2 winner set recipe=auto. run_experiment.py reads configs/recipe.yaml when it starts.
 jobs:
   - exp_id: p2_rgb_s42
     overrides: []
@@ -17,3 +21,59 @@ jobs:
   - exp_id: p2_nrg_s42
     overrides: ["recipe=NRG", "paths.source=data/yolo_nrg"]
     tier: MUST
+  - exp_id: hook_decide_recipe
+    type: hook
+    command: ["scripts/decide_recipe.py"]
+    tier: MUST
+    depends_on: ["p2_nrg_s42"]
+  - exp_id: p4_block_f0
+    overrides: ["recipe=auto", "split_name=block_f0"]
+    tier: MUST
+  - exp_id: p3_minarea0.5_s42
+    overrides: ["recipe=auto", "variant.min_area_ha=0.5"]
+    tier: MUST
+  - exp_id: p3_points_s42
+    overrides: ["recipe=auto", "variant.points=true"]
+    tier: MUST
+  - exp_id: p3_lc25_s42
+    overrides: ["recipe=auto", "variant.learning_fraction=0.25"]
+    tier: MUST
+  - exp_id: p3_lc50_s42
+    overrides: ["recipe=auto", "variant.learning_fraction=0.5"]
+    tier: MUST
+  - exp_id: p4_block_f1
+    overrides: ["recipe=auto", "split_name=block_f1"]
+    tier: MUST
+  - exp_id: p4_block_f2
+    overrides: ["recipe=auto", "split_name=block_f2"]
+    tier: MUST
+  - exp_id: p4_block_f3
+    overrides: ["recipe=auto", "split_name=block_f3"]
+    tier: MUST
+  - exp_id: p4_block_f4
+    overrides: ["recipe=auto", "split_name=block_f4"]
+    tier: MUST
+  - exp_id: p4_n2s
+    overrides: ["recipe=auto", "split_name=n2s"]
+    tier: MUST
+  - exp_id: p4_s2n
+    overrides: ["recipe=auto", "split_name=s2n"]
+    tier: MUST
+  - exp_id: p3_minarea1.0_s42
+    overrides: ["recipe=auto", "variant.min_area_ha=1.0"]
+    tier: MUST
+  - exp_id: p3_lc10_s42
+    overrides: ["recipe=auto", "variant.learning_fraction=0.1"]
+    tier: SHOULD
+  - exp_id: p4_logo_north
+    overrides: ["recipe=auto", "split_name=logo_north"]
+    tier: SHOULD
+  - exp_id: p4_logo_east
+    overrides: ["recipe=auto", "split_name=logo_east"]
+    tier: SHOULD
+  - exp_id: p4_logo_west
+    overrides: ["recipe=auto", "split_name=logo_west"]
+    tier: SHOULD
+  - exp_id: p4_logo_south
+    overrides: ["recipe=auto", "split_name=logo_south"]
+    tier: SHOULD

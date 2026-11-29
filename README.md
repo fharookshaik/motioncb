@@ -3,7 +3,8 @@
 Detection and segmentation of ground-mounted solar installations in Germany, using open Sentinel-2 imagery
 (RGB, 10 m) and the V20260203 solar ground truth.
 
-Status: Phase 0 (baseline) is complete. See `IMPLEMENTATION_PLAN.md` for decisions and task status.
+Status: Phases 0 and 1 are complete. Phase 2 (input modality) is done for RGB and NRG, and Phases 3 and 4 are queued.
+See `IMPLEMENTATION_PLAN.md` for decisions and task status, and `docs/RESULTS.md` for numbers.
 
 ## Phase 0 result
 
@@ -20,6 +21,14 @@ Full tables, size strata, and overlays: `experiments/phase0_yolov11s/report.md`.
 
 Caveat: the checkpoint was chosen on the same validation split it is reported on, so 0.666 is optimistic.
 A separate held-out split is needed for an unbiased number.
+
+## Correction to the Phase 1 findings
+
+The Phase 1 plan said that the semantic models' low object recall (0.23 to 0.30) comes from the instance step, not from
+the masks. Task T1.1 refutes this. With perfect ground-truth masks, the connected-component step reaches test F1@0.5 of
+0.593. The semantic models score 0.33 to 0.39 (0.39 after the T1.2 tuning). So most of their gap is mask quality on
+small and medium sites, not instance merging. Pixel IoU is dominated by large sites. The component ceiling (0.593) is
+close to the YOLO score (0.58), which shows how many ground-truth sites touch each other. Details: `docs/RESULTS.md`.
 
 ## Setup
 
