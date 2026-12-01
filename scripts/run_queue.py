@@ -33,10 +33,12 @@ from typing import Any
 import yaml
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-QUEUE_FILE = REPO_ROOT / "queue.yaml"
-STATUS_FILE = REPO_ROOT / "data" / "queue_status.md"
-STATE_FILE = REPO_ROOT / "data" / "queue_state.json"
-STOP_FILE = REPO_ROOT / "queue.stop"
+QUEUE_NAME = os.environ.get("MOTIONCB_QUEUE", "queue.yaml")
+TAG = "" if QUEUE_NAME == "queue.yaml" else "_" + Path(QUEUE_NAME).stem
+QUEUE_FILE = REPO_ROOT / QUEUE_NAME
+STATUS_FILE = REPO_ROOT / "data" / f"queue_status{TAG}.md"
+STATE_FILE = REPO_ROOT / "data" / f"queue_state{TAG}.json"
+STOP_FILE = REPO_ROOT / f"queue{TAG}.stop"
 LOG_DIR = REPO_ROOT / "data" / "logs"
 POLL_SECONDS = 300
 MAX_ATTEMPTS = 2

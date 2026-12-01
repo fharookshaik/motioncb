@@ -17,6 +17,7 @@ Outputs in experiments/summary/: national.md, by_bundesland.csv, national_map.pn
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -43,13 +44,13 @@ from src.models.inference import (
     read_tile_outputs,
 )
 
-TILES = REPO / "experiments" / "national" / "tiles"
+TILES = REPO / os.environ.get("MOTIONCB_NATIONAL_OUT", "experiments/national") / "tiles"
 COMPOSITES = REPO / "data" / "composites"
 VG250 = REPO / "data" / "raw" / "bkg_vg250" / "vg250_ebenen_0101" / "DE_VG250.gpkg"
 PROCESSED = REPO / "data" / "processed"
-OUT = REPO / "experiments" / "summary"
+OUT = REPO / os.environ.get("MOTIONCB_SUMMARY_DIR", "experiments/summary")
 TEST_STATES = ("Baden-Württemberg", "Sachsen-Anhalt")
-GT_MIN_PIXELS = 250  # 0.25 ha at 10 m
+GT_MIN_PIXELS = 25  # 0.25 ha at 10 m (100 m2 per pixel, so 2,500 m2 = 25 px)
 SIZE_BINS_HA = (1.0, 5.0)
 CONF_LEVELS = (0.25, 0.35, 0.5, 0.65)
 N_EXAMPLES = 20
@@ -69,7 +70,7 @@ def load_inputs() -> tuple[gpd.GeoDataFrame, gpd.GeoDataFrame, gpd.GeoDataFrame,
 
     states = gpd.read_file(VG250, layer="vg250_lan").to_crs(OUTPUT_CRS)[["GEN", "geometry"]].rename(columns={"GEN": "state"})
     gt = gpd.read_parquet(PROCESSED / "gmpv_positives.parquet").to_crs(OUTPUT_CRS)[["area_id", "geometry"]]
-    splits = pd.read_parquet(PROCESSED / "gmpv_splits.parquet")[["area_id", "bundesland", "split"]]
+    splits = pd.read_parquet(PROCESSED / "gmpv_splits.parquet")[["area_id", "bundesland", "split", "location"]]
     gt = gt.merge(splits, on="area_id", how="left")
     covered = gpd.GeoSeries(list(footprints.values()), crs=OUTPUT_CRS).union_all()
     gt = gt[gt.geometry.centroid.within(covered)].reset_index(drop=True)
@@ -160,6 +161,11 @@ def main() -> int:
     lines.append("|---|---|---|---|---|---|---|")
     test_dets = dets[dets["is_test_state"]]
     test_gt = gt[gt["is_test_state"]]
+    for conf in CONF_LEVELS:
+        for iou in (0.3, 0.5):
+            s = score(test_dets, test_gt, conf, iou)
+            lines.append(f"| {conf} | {iou} | {s['precision']:.3f} | {s['recall']:.3f} | {s['f1']:.3f} | "
+                         f"{s['detections']} | {s['gt']} |")
     lines.append("")
     lines.append("## Diagnostic: ground-truth polygons touched by any detection (test states, conf 0.25)")
     lines.append("")
@@ -167,11 +173,6 @@ def main() -> int:
     lines.append(f"{touched} of {len(test_gt)} test-state GT polygons overlap at least one scored detection. "
                  "Low touch with low recall means missed sites. High touch with low recall means merged components "
                  "or a misregistration.")
-    for conf in CONF_LEVELS:
-        for iou in (0.3, 0.5):
-            s = score(test_dets, test_gt, conf, iou)
-            lines.append(f"| {conf} | {iou} | {s['precision']:.3f} | {s['recall']:.3f} | {s['f1']:.3f} | "
-                         f"{s['detections']} | {s['gt']} |")
     lines.append("")
     lines.append("## All covered states (other states were seen during training or checkpoint selection)")
     lines.append("")
@@ -193,6 +194,33 @@ def main() -> int:
         hit = int(group["matched_05"].sum())
         lines.append(f"| {name} | {len(group)} | {hit} | {hit / len(group):.3f} |")
 
+    gt_b = test_gt.assign(bin=test_gt["area_ha"].map(size_bin))[["geometry", "area_ha", "bin"]].reset_index(names="gt_id")
+    det_b = gpd.GeoDataFrame({"det_ha": test_dets.geometry.area / 1e4}, geometry=test_dets.geometry.values, crs=OUTPUT_CRS)
+    hits = gpd.sjoin(gt_b, det_b, how="inner", predicate="intersects")
+    hits["ratio"] = hits["det_ha"] / hits["area_ha"]
+    ratio = hits.groupby("gt_id")["ratio"].median()
+    lines.append("")
+    lines.append("## Diagnostic: overlap and detection size by GT size (test states, conf 0.25)")
+    lines.append("")
+    lines.append("| size bin | GT | overlapped by a detection | share | matched at IoU 0.5 | median detection/GT area (overlapped) |")
+    lines.append("|---|---|---|---|---|---|")
+    for name, group in gt_b.groupby("bin"):
+        ids = group["gt_id"]
+        n_over = int(ids.isin(hits["gt_id"]).sum())
+        med = float(ratio.reindex(ids).dropna().median()) if n_over else float("nan")
+        m05 = int(test_gt.loc[ids.values, "matched_05"].sum())
+        lines.append(f"| {name} | {len(group)} | {n_over} | {n_over / len(group):.3f} | {m05} | {med:.2f} |")
+
+    lines.append("")
+    lines.append("")
+    lines.append("## Recall by location class (E4; test states, IoU 0.5, conf 0.25; final model p2_rgb_s42)")
+    lines.append("")
+    lines.append("| location | GT | matched | recall |")
+    lines.append("|---|---|---|---|")
+    for name, group in test_gt.groupby("location"):
+        hit = int(group["matched_05"].sum())
+        lines.append(f"| {name} | {len(group)} | {hit} | {hit / len(group):.3f} |")
+    lines.append("Classes with fewer than 30 test polygons are too small for a separate class (E4 rule); their recall is reported only.")
     lines.append("")
     lines.append("## False alarms per 1,000 km2 of negative zone (scored detections without a match at IoU 0.3)")
     lines.append("")

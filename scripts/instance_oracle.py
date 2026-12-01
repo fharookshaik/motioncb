@@ -76,9 +76,9 @@ def main() -> int:
     lines = [
         "# Instance oracle (T1.1): connected components on perfect ground-truth masks",
         "",
-        "Each chip's ground-truth union is the probability map (1 inside, 0 outside). The Phase 1 instance step "
+        ("Each chip's ground-truth union is the probability map (1 inside, 0 outside). The Phase 1 instance step "
         f"(threshold {THRESHOLD}, fragments under {min_pixels} px dropped) splits it into instances. Scores use the "
-        "bake-off metrics: Hungarian matching at IoU 0.5 (primary), IoU 0.3, and greedy.",
+        "bake-off metrics: Hungarian matching at IoU 0.5 (primary), IoU 0.3, and greedy."),
         "",
         "| split | chips | GT instances | predicted instances | F1@0.5 | recall@0.5 | precision@0.5 | F1@0.3 | greedy F1@0.5 | pixel IoU |",
         "|---|---|---|---|---|---|---|---|---|---|",
@@ -92,8 +92,8 @@ def main() -> int:
         )
     lines += [
         "",
-        "Reading: this is the ceiling of the connected-component step. Recall well below 1 with perfect masks means "
-        "touching installations merge into one component.",
+        ("Reading: this is the ceiling of the connected-component step. Recall well below 1 with perfect masks means "
+        "touching installations merge into one component."),
     ]
     (OUT_DIR / "instance_oracle.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     print(json.dumps(results, indent=2), flush=True)

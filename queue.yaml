@@ -7,6 +7,9 @@
 #   tier        MUST, SHOULD, COULD, or SMOKE.
 #   depends_on  exp_ids that must be DONE before this job starts.
 #
+# Parallel setup (2026-11-29): this file is runner A (default). queue_b.yaml is runner B, started with
+# MOTIONCB_QUEUE=queue_b.yaml. The two lists must not share a job. Runner A has the running job p4_block_f0.
+#
 # Jobs that use the Phase 2 winner set recipe=auto. run_experiment.py reads configs/recipe.yaml when it starts.
 jobs:
   - exp_id: p2_rgb_s42
@@ -47,24 +50,6 @@ jobs:
   - exp_id: p4_block_f2
     overrides: ["recipe=auto", "split_name=block_f2"]
     tier: MUST
-  - exp_id: p4_block_f3
-    overrides: ["recipe=auto", "split_name=block_f3"]
-    tier: MUST
-  - exp_id: p4_block_f4
-    overrides: ["recipe=auto", "split_name=block_f4"]
-    tier: MUST
-  - exp_id: p4_n2s
-    overrides: ["recipe=auto", "split_name=n2s"]
-    tier: MUST
-  - exp_id: p4_s2n
-    overrides: ["recipe=auto", "split_name=s2n"]
-    tier: MUST
-  - exp_id: p3_minarea1.0_s42
-    overrides: ["recipe=auto", "variant.min_area_ha=1.0"]
-    tier: MUST
-  - exp_id: p3_lc10_s42
-    overrides: ["recipe=auto", "variant.learning_fraction=0.1"]
-    tier: SHOULD
   - exp_id: p4_logo_north
     overrides: ["recipe=auto", "split_name=logo_north"]
     tier: SHOULD

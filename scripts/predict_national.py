@@ -44,13 +44,13 @@ from src.models.inference import (
 COMPOSITES = REPO_ROOT / "data" / "composites"
 CHIPS = REPO_ROOT / "data" / "chips"
 PROCESSED = REPO_ROOT / "data" / "processed"
-OUT = REPO_ROOT / "experiments" / "national"
+OUT = REPO_ROOT / os.environ.get("MOTIONCB_NATIONAL_OUT", "experiments/national")
 MODEL = REPO_ROOT / "experiments" / "p2_rgb_s42" / "checkpoints" / "best_object_f1.pt"
 GATE_TILE = "31UGQ"
 CONF = 0.25
 MAX_REFLECTANCE = 0.20  # chips.stretch_max_reflectance
 MIN_FRAGMENT_PX = 10  # chips.min_fragment_px
-GT_MIN_PIXELS = 250  # 0.25 ha at 10 m pixels (gt.min_area_ha)
+GT_MIN_PIXELS = 25  # 0.25 ha at 10 m pixels (100 m2 each; gt.min_area_ha)
 
 
 def _peak_gb() -> float:

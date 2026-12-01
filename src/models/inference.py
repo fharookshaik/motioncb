@@ -19,6 +19,7 @@ centroid. A centroid in no footprint is kept from its own tile.
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
@@ -34,7 +35,7 @@ from shapely.geometry import Polygon, shape
 from src.data.chips import TileGrid, read_grid, stretch_to_uint8
 
 WINDOW = 512
-STRIDE = 384
+STRIDE = int(os.environ.get("MOTIONCB_STRIDE", "384"))  # 384 = runbook N1; 512 = fallback (no overlap)
 OUTPUT_CRS = "EPSG:3035"
 COLUMNS = ["tile", "conf", "n_pixels", "geometry"]
 

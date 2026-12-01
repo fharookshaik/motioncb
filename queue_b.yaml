@@ -1,0 +1,4 @@
+# Job queue B. RETIRED on 2026-11-30 09:42. Runner B is not started; all jobs run one at a time in queue.yaml (runner A only).
+# Reason: GPU driver errors (nvlddmkm) while two trainers ran together. Jobs that were listed here were moved to queue.yaml.
+# Previously finished runner B jobs are recorded in data/queue_state_queue_b.json and their experiments/<exp_id>/DONE files.
+jobs: []
