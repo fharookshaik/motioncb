@@ -1,0 +1,2 @@
+502c3da9ce0aeb89a6f2f3bd818bc0fd40a628b2b3a55d751e033de2b4e78733  release/weights/best_object_f1.pt
+d65b2b86faec44accf6ec369870d82a37fb53fc9e7ec0e9b9313708e368837d7  release/weights/best_object_f1.onnx

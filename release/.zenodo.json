@@ -1,0 +1,22 @@
+{
+  "title": "MotionCB: YOLO11s-seg for ground-mounted solar installations in Germany (Sentinel-2, RGB), v1.0.0",
+  "upload_type": "software",
+  "description": "<p>Instance segmentation model (YOLO11s-seg, Ultralytics) for ground-mounted solar installations in 10 m Sentinel-2 summer composites over Germany. Trained on the V20260203 ground truth (dl-de/by-2-0, Manske / UFZ). Includes PyTorch and ONNX weights, checksums, a model card, and the code to reproduce the results. Raw ground truth and BKG VG250 files are not redistributed.</p>",
+  "creators": [
+    {
+      "name": "Shaik, Fharook",
+      "affiliation": "To be confirmed by the author"
+    }
+  ],
+  "license": "AGPL-3.0-only",
+  "access_right": "open",
+  "keywords": ["solar energy", "Sentinel-2", "instance segmentation", "YOLO", "Germany", "ground-mounted PV"],
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/fharookshaik/motioncb",
+      "relation": "isSupplementedBy",
+      "resource_type": "software"
+    }
+  ],
+  "version": "1.0.0"
+}

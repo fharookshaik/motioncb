@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "If you use this model or code, please cite it as below."
+title: "MotionCB: YOLO11s-seg for ground-mounted solar installations in Germany (Sentinel-2, RGB)"
+version: 1.0.0
+date-released: 2026-11-30
+type: software
+license: AGPL-3.0-only
+authors:
+  - family-names: Shaik
+    given-names: Fharook
+    affiliation: "To be confirmed by the author"
+repository-code: "https://github.com/fharookshaik/motioncb"
+keywords:
+  - solar energy
+  - Sentinel-2
+  - instance segmentation
+  - YOLO
+  - Germany
+abstract: >-
+  Instance segmentation of ground-mounted solar installations in 10 m Sentinel-2 summer composites over Germany.
+  Trained on the V20260203 ground truth (dl-de/by-2-0). Object F1 at IoU 0.5 is 0.58 on held-out test chips.
+doi: "10.5281/zenodo.TBD"

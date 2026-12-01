@@ -375,3 +375,12 @@ Phase 0 gate: Tasks 1 to 14 done, and object F1 at IoU 0.5 is at least 0.65. Pha
   - Controlled throughput benchmark written to `experiments/phase1_bakeoff/benchmark.md`. It times training steps only, same batch, AMP, accumulation, and workers for every model. Tests: 76 pass, 1 skipped (network). Ruff clean.
   - Test-split results and findings are in the "Phase 1 results" section above. Object F1@0.5 on test: M6 0.583, M1 0.579, M5 0.387, M4 0.368, M3 0.340, M2 0.326.
   - Experiments output lives in `experiments/`, which git ignores. The numbers above are the record.
+
+## Status 2026-11-30 (runbook R4 and R5)
+
+Tasks in the release stage are finished: model card, licence, citation metadata, third-party notes, checksums, README,
+audit script, and the tag v1.0.0. The results and their status are in docs/RESULTS.md.
+
+Cut or not done (stated in the final report): min area 0.1 ha (needs a chip rebuild), RGB+NIR as four YOLO channels (T2.3),
+semantic RGB vs RGB+NIR (T2.4), separate-class training, in-domain baseline for the N/S transfer, seed repeats except the RGB
+baseline, Sentinel-1, multi-temporal composites, 20 m bands, TensorRT, distillation, and Tier-2 models.
